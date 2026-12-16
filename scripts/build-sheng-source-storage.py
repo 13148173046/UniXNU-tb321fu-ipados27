@@ -47,6 +47,29 @@ def _strip_comments(text):
     return re.sub(r'//[^\n]*', ' ', text)
 
 
+def _extern_statements(body):
+    """Yield complete extern declarations, keeping semicolons inside struct bodies."""
+    index = 0
+    while True:
+        match = re.search(r'\bextern\b', body[index:])
+        if not match:
+            return
+        start = index + match.start()
+        cursor = start + len('extern')
+        depth = 0
+        while cursor < len(body):
+            ch = body[cursor]
+            if ch in '{([':
+                depth += 1
+            elif ch in '})]':
+                depth -= 1
+            elif ch == ';' and depth == 0:
+                yield body[start:cursor + 1]
+                break
+            cursor += 1
+        index = cursor + 1
+
+
 def _scan_weak_imports(src, includes, entries, local_structs, seen, header=False):
     text = src.read_text(errors='replace')
     for line in text.splitlines():
@@ -67,8 +90,8 @@ def _scan_weak_imports(src, includes, entries, local_structs, seen, header=False
         for match in re.finditer(r'^struct (\w+) \{[^;{}]*(?:;[^;{}]*)*\};', text, re.M):
             local_structs.setdefault(match.group(1), _norm_decl(match.group(0)))
     body = _strip_comments(text)
-    for match in re.finditer(r'\bextern\b[^;]*;', body, flags=re.S):
-        stmt = ' '.join(match.group(0).split())
+    for match in _extern_statements(body):
+        stmt = ' '.join(match.split())
         if 'weak_import' not in stmt:
             continue
         decl = stmt[len('extern'):-1].strip()
@@ -305,6 +328,7 @@ OSDefineOperatorMethods(IOBlockStorageDevice)
             name = 'BootLogDefaults.c' if source.name == 'BootLog.c' else f'WeakDefaults_{source.stem}.c'
             generated = out / name
             generated.write_text(text)
+            print(f'weak-defaults: {source.name} -> {name} ({len(text.splitlines())} lines)')
             expanded.append(generated)
     sources = expanded
     objects, inputs = [], {}

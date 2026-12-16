@@ -35,6 +35,12 @@ jobs:
           git clone --filter=blob:none https://github.com/UniXNU/UniXNU.git UniXNU
           git -C UniXNU checkout "$commit"
           git -C UniXNU submodule update --init --recursive --depth 1
+      - name: source storage builder
+        run: |
+          set -euo pipefail
+          # Keep our hardened weak_defaults() generator in the assembled tree.
+          cp device/scripts/build-sheng-source-storage.py UniXNU/scripts/build-sheng-source-storage.py
+          grep -q _emit_weak_defaults UniXNU/scripts/build-sheng-source-storage.py
       - name: tools
         run: |
           set -euo pipefail
@@ -61,7 +67,7 @@ jobs:
           set -euo pipefail
           ./unixnu defconfig tb321fu_ipados27_defconfig -D ../device --os "$OS_PROFILE"
           ./unixnu fetch -D ../device --os "$OS_PROFILE"
-          ./unixnu fetch ShengUfsPort -D ../device --os "$OS_PROFILE"
+          ./unixnu fetch ShengUfs -D ../device --os "$OS_PROFILE"
       - name: trust cache
         working-directory: UniXNU
         run: |
