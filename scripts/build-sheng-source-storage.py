@@ -70,21 +70,28 @@ def _extern_statements(body):
         index = cursor + 1
 
 
-def _scan_weak_imports(src, includes, entries, local_structs, seen, header=False):
+def _scan_weak_imports(src, includes, include_seen, entries, local_structs, seen, header=False):
     text = src.read_text(errors='replace')
+
+    def add_include(line):
+        key = line.strip()
+        if key not in include_seen:
+            include_seen.add(key)
+            includes.append(line)
+
     for line in text.splitlines():
         match = re.match(r'\s*#include\s+"([^"]+)"', line)
         if match:
             header_path = src.parent / match.group(1)
             if header_path.is_file():
-                includes.add(f'#include "{header_path.resolve()}"')
+                add_include(f'#include "{header_path.resolve()}"')
                 if header_path not in seen:
                     seen.add(header_path)
-                    _scan_weak_imports(header_path, includes, entries, local_structs, seen, True)
+                    _scan_weak_imports(header_path, includes, include_seen, entries, local_structs, seen, True)
             else:
-                includes.add(line)
+                add_include(line)
         elif line.lstrip().startswith('#include'):
-            includes.add(line)
+            add_include(line)
     if not header:
         # Element types the declarations name may be defined in the source itself.
         for match in re.finditer(r'^struct (\w+) \{[^;{}]*(?:;[^;{}]*)*\};', text, re.M):
@@ -136,8 +143,8 @@ def weak_defaults(source):
     zero, functions report absence: int returns -1, strings "", other scalars 0, pointers NULL.
     Hidden visibility keeps the static kernel link from binding them at run time.
     """
-    includes, entries, local_structs, seen = set(), {}, {}, {source}
-    _scan_weak_imports(source, includes, entries, local_structs, seen)
+    includes, include_seen, entries, local_structs, seen = [], set(), {}, {}, {source}
+    _scan_weak_imports(source, includes, include_seen, entries, local_structs, seen)
     lines = _emit_weak_defaults(entries)
     if source.name == 'BootLog.c':
         # iPadOS profiles do not carry the macOS-only static mapping release patch.
@@ -153,7 +160,7 @@ def weak_defaults(source):
               '#pragma clang diagnostic ignored "-Wmissing-prototypes"',
               '#pragma clang diagnostic ignored "-Wmissing-variable-declarations"',
               '#pragma clang diagnostic ignored "-Wstrict-prototypes"']
-    return '\n'.join(sorted(includes) + pragma + structs + lines) + '\n'
+    return '\n'.join(includes + pragma + structs + lines) + '\n'
 
 
 def main():
