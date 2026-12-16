@@ -19,12 +19,12 @@ include = ["ArmDTPlatform", "ArmCpu", "ShengUfs", "RamBlock", "XnuPrelink", "Dar
 
 [kernel]
 defconfig = "tb321fu_ipados27_defconfig"
-config_fragments = ["arch:configs/common.config", "os:configs/ipados.config"]
+config_fragments = ["arch:configs/common.config", "soc:configs/sm8650.config", "os:configs/ipados.config"]
 # Minimal OS stack first: arch (arm64e) + SoC + the iPadOS profile's own series
 # (zzz-boot-progress, darwin26-syscalls, darwin26-kpi, darwin26-shared-region).
 # The device series in patches/xnu-12377 was written for the macOS 27.3 profile and
 # several patches touch files the darwin26 series rewrites (see docs/IPADOS27-PORT.md).
-patch_series = ["arch:patches/xnu/series", "soc:patches/xnu-12377/soc-series", "os:patches/xnu/series"]
+patch_series = ["arch:patches/xnu/series", "soc:patches/xnu-12377/series", "os:patches/xnu/series"]
 archives = [
   "build-corecrypto-14.py",
   "build-corecrypto-14.py --namespace",
