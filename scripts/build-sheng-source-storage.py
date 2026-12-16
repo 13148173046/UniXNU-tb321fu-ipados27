@@ -153,7 +153,22 @@ def weak_defaults(source):
     if not lines:
         return None
     named = set(re.findall(r'struct (\w+)', '\n'.join(lines)))
-    structs = [local_structs[name] for name in local_structs if name in named]
+    structs = []
+    visited_structs = set()
+
+    def add_struct(name):
+        if name in visited_structs or name not in local_structs:
+            return
+        visited_structs.add(name)
+        text = local_structs[name]
+        for nested in re.findall(r'\bstruct\s+(\w+)', text):
+            if nested != name:
+                add_struct(nested)
+        structs.append(text)
+
+    for name in local_structs:
+        if name in named:
+            add_struct(name)
     # The defaults keep the declarations' unnamed parameters.
     pragma = ['#pragma clang diagnostic ignored "-Wc23-extensions"',
               '#pragma clang diagnostic ignored "-Wunused-parameter"',
@@ -331,7 +346,8 @@ OSDefineOperatorMethods(IOBlockStorageDevice)
     # struct definitions isolated; the archive merges all objects afterwards.
     expanded = []
     for source in sources:
-        expanded.append(source)
+        record = (bsd if source.name in bsd_sources else c) if source.suffix == '.c' else cpp
+        expanded.append((source, record))
         if (source.suffix == '.c' and source.is_file() and source.parent != out
                 and ROOT / 'kits/VerifiedRoot' not in source.parents):
             text = weak_defaults(source)
@@ -341,12 +357,10 @@ OSDefineOperatorMethods(IOBlockStorageDevice)
             generated = out / name
             generated.write_text(text)
             print(f'weak-defaults: {source.name} -> {name} ({len(text.splitlines())} lines)')
-            expanded.append(generated)
-    sources = expanded
+            expanded.append((generated, record))
     objects, inputs = [], {}
     objcopy = shutil.which('llvm-objcopy') or '/opt/homebrew/opt/llvm/bin/llvm-objcopy'
-    for source in sources:
-        record = (bsd if source.name in bsd_sources else c) if source.suffix == '.c' else cpp
+    for source, record in expanded:
         output = out / (source.stem + '.o')
         command = build.compile_command(record, source, output, includes, flags)
         if source == base:
