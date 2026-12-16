@@ -9,7 +9,7 @@ commit = "0ecf7ae0e65eae5f1771edf2c94d93b09b3cf0ef"
 name = "ShengUfsPort"
 kind = "refer"
 git = "https://github.com/UniXNU/ShengUfs.git"
-commit = "99d8bcd3e43dd24fc3c8437c67b5d4cc71ab94d0"
+commit = "57f031c99d7f69ffa611626bebaeab0731e93254"
 
 [[source]]
 name = "XnuPrelink"
