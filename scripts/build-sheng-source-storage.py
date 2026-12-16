@@ -157,10 +157,15 @@ def weak_defaults(source):
     # The defaults keep the declarations' unnamed parameters.
     pragma = ['#pragma clang diagnostic ignored "-Wc23-extensions"',
               '#pragma clang diagnostic ignored "-Wunused-parameter"',
+              '#pragma clang diagnostic ignored "-Wunused-function"',
+              '#pragma clang diagnostic ignored "-Wunused-variable"',
+              '#pragma clang diagnostic ignored "-Wunused-const-variable"',
+              '#pragma clang diagnostic ignored "-Wunused-but-set-variable"',
+              '#pragma clang diagnostic ignored "-Wunused-value"',
               '#pragma clang diagnostic ignored "-Wmissing-prototypes"',
               '#pragma clang diagnostic ignored "-Wmissing-variable-declarations"',
               '#pragma clang diagnostic ignored "-Wstrict-prototypes"']
-    return '\n'.join(includes + pragma + structs + lines) + '\n'
+    return '\n'.join(pragma + includes + pragma + structs + lines) + '\n'
 
 
 def main():
