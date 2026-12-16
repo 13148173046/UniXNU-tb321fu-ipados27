@@ -321,7 +321,7 @@ OSDefineOperatorMethods(IOBlockStorageDevice)
     for source in sources:
         expanded.append(source)
         if (source.suffix == '.c' and source.is_file() and source.parent != out
-                and ROOT / 'kits' not in source.parents):
+                and ROOT / 'kits/VerifiedRoot' not in source.parents):
             text = weak_defaults(source)
             if not text:
                 continue
