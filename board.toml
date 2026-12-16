@@ -24,7 +24,7 @@ config_fragments = ["arch:configs/common.config", "soc:configs/sm8650.config", "
 # (zzz-boot-progress, darwin26-syscalls, darwin26-kpi, darwin26-shared-region).
 # The device series in patches/xnu-12377 was written for the macOS 27.3 profile and
 # several patches touch files the darwin26 series rewrites (see docs/IPADOS27-PORT.md).
-patch_series = ["arch:patches/xnu/series", "soc:patches/xnu-12377/series", "os:patches/xnu/series"]
+patch_series = ["arch:patches/xnu/series", "device:patches/xnu-12377/soc-series", "os:patches/xnu/series"]
 archives = [
   "build-corecrypto-14.py",
   "build-corecrypto-14.py --namespace",
