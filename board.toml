@@ -19,7 +19,7 @@ include = ["ArmDTPlatform", "ArmCpu", "ShengUfs", "RamBlock", "XnuPrelink", "Dar
 
 [kernel]
 defconfig = "tb321fu_ipados27_defconfig"
-config_fragments = ["arch:configs/common.config", "soc:configs/sm8650.config", "os:configs/ipados.config"]
+config_fragments = ["arch:configs/common.config", "os:configs/ipados.config"]
 # Minimal OS stack first: arch (arm64e) + SoC + the iPadOS profile's own series
 # (zzz-boot-progress, darwin26-syscalls, darwin26-kpi, darwin26-shared-region).
 # The device series in patches/xnu-12377 was written for the macOS 27.3 profile and
@@ -154,21 +154,31 @@ title = "iPadOS 27"
 size_mib = 64
 kernel_args = [
   "-v",
+  "debug=0x14e",
   "kt_fixed_zones=120",
   "-no_slto_panic",
   "use_contiguous_hint=0",
   "native-source-storage=1",
   "native-ufs-root=1",
-  "smp=1",
+  "offline-key-events=1",
   "aks=1",
   "aks-sls=3",
-  "backlight=1",
-  "backlight-control=0",
-  "appsync=1",
-  "no-lc=1",
-  "usb=1",
+  "buttons=1",
+  "keyboard=1",
+  "log=1",
+  "smp=1",
+  "armcpu-spi-ipi=1",
+  "armcpu-self-ipi=1",
   "data-persist=2",
+  "backlight=1",
+  "cpufreq=4",
   "disable-watchdogd=1",
+  "lite=1",
+  "usb=1",
+  "appsync=1",
+  "vsync=120",
+  "vsync-fixed=1",
+  "no-lc=1",
 ]
 root_policies = "{tree}/build/sheng-source-storage/root-policies.bin"
 
@@ -186,7 +196,7 @@ audio_target = "arm64e-apple-ios27.0"
 [payload.adt]
 # iPad17,3 (J820 / J820AP) identity from profiles/os/ipados-27.0.1-24A446/profile.toml
 # (chip_id 33090 = 0x8142; was 0x6050 T6050 for the macOS 27.3 profile).
-chip_id = "0x8142"
+chip_id = "8142"
 owned_memory_size = "0x80000000"
 unique_chip_id = "required"
 packed_data_ramdisk = true
@@ -203,6 +213,8 @@ thin-bezel = 1
 # Qualcomm Gunyah runs at EL2; no Apple PMGR or SEP present.
 vmm-present = 1
 sleep-disabled = 1
+# CONFIG_VNODES=1024 (xsmall): keep the desktop's ~1950 live vnodes from tripping vnode jetsam.
+kern.maxvnodes = 78848
 
 [adt.chosen.u32]
 # SM8650 has no Apple CTRR hardware.

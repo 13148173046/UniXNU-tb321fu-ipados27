@@ -1,5 +1,9 @@
-// Copyright (c) 2026, UniXNU contributors. All rights reserved.
 // SPDX-License-Identifier: BSD-2-Clause-Patent
+// Bind a mounted BSD device to an owner-verified UFS root window.
+//
+// The owner-root kernel patches ask these queries after mounting: the device
+// must be the BSD node of exactly one IOMedia whose provider chain reaches a
+// NativeUfs window that verified the media's volume UUID.
 #include <IOKit/IOService.h>
 #include <IOKit/IOBSD.h>
 #include <libkern/c++/OSDictionary.h>
@@ -18,6 +22,8 @@ int native_verified_block_volume_device(const char *uuid, dev_t *device, char *p
 
 static constexpr size_t kDigestBytes = 48;
 
+// 1 when `device` is the only IOMedia with that BSD number and a UFS window
+// below it authenticates the media UUID (and `expectedUUID`, when given).
 static int verifiedVolumeQuery(dev_t device, const char *expectedUUID, uint8_t *manifestDigest)
 {
     OSDictionary *matching = IOService::serviceMatching("IOMedia");

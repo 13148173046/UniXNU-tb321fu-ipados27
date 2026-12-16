@@ -1,5 +1,5 @@
-// Copyright (c) 2026, UniXNU contributors. All rights reserved.
 // SPDX-License-Identifier: BSD-2-Clause-Patent
+// Authenticate the firmware's root-policy sidecar with a compiled-in owner key.
 #include <IOKit/IOService.h>
 #include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IOMemoryDescriptor.h>
@@ -54,6 +54,8 @@ extern "C" bool native_source_root_policies_load(void)
     mapping->release();
     descriptor->release();
     if (allocated != KERN_SUCCESS) return false;
+    // Protect the copied bytes before authenticating; later firmware or source
+    // mappings cannot alter the data from which we publish policy pointers.
     if (mach_vm_protect(kernel_map, allocation, allocationBytes, TRUE, VM_PROT_READ) != KERN_SUCCESS)
         return false;
     const auto *bytes = reinterpret_cast<const uint8_t *>(allocation);
@@ -67,6 +69,8 @@ extern "C" bool native_source_root_policies_load(void)
         const uint64_t size = read64(bytes + 40 + i * 16);
         if (offset != cursor || size < VR_HEADER_BYTES + VR_SIGNATURE_BYTES || size > length - cursor)
             return false;
+        // A policy is either the whole envelope or only its signed header, whose hash table
+        // is a userdata object that NativeUfs reads and checks against the signed digest.
         struct vr_view view = {};
         const bool headerOnly = size == VR_HEADER_BYTES + VR_SIGNATURE_BYTES;
         if ((headerOnly ? vr_open_header(bytes + offset, size, verified_root_key, 1, &vr_xnu_crypto, &view) :
