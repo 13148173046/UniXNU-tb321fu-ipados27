@@ -84,7 +84,12 @@ def _scan_weak_imports(src, includes, include_seen, entries, local_structs, seen
         if match:
             header_path = src.parent / match.group(1)
             if header_path.is_file():
-                add_include(f'#include "{header_path.resolve()}"')
+                header_text = header_path.read_text(errors='replace')
+                # A header carrying top-level asm definitions (for example the
+                # PMU probe in BootSpringBoardProfile.h) would define the same
+                # symbols again in every defaults object that includes it.
+                if '__asm__' not in header_text and 'asm(' not in header_text:
+                    add_include(f'#include "{header_path.resolve()}"')
                 if header_path not in seen:
                     seen.add(header_path)
                     _scan_weak_imports(header_path, includes, include_seen, entries, local_structs, seen, True)
