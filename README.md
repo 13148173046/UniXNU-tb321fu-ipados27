@@ -1,0 +1,391 @@
+# UniXNU-tb321fu
+
+macOS on the Lenovo Legion Y700 (2025, TB321FU) through UniXNU, beside MicroOS.
+
+The UEFI, its `fastboot boot` image and the macOS payload build here. On the tablet the a97c57c UEFI images draw the
+UniXNU menu and every watchdog bite lands in fastboot. The stage 2 image (boot image sha256 a5b03f08) boots the payload
+to DarwinBoot's hand-off to the kernel, and the stage 3 images (boot image sha256 d22b338c and 0a8ff0a6) run the kernel
+to its wait for the root device (2026-12-07). The stage 4 image (boot image sha256 038d5e92) puts the kernel console on
+the USB cable, the stage 4-smp image (1bb845b6) runs all eight cores to the deadline, and the stage 4b image (f6d9e8e7)
+reaches the same deadline with slot a active (2026-12-08).
+
+## Build
+
+Next to UniXNU and uefi-sheng checkouts at the commits in `upstream.toml`:
+
+```
+cp local.toml.example local.toml
+scripts/build-tb321fu-firmware.py --unixnu ../UniXNU --uefi ../uefi-sheng --record out/firmware \
+  --revision "$(git describe --always --dirty)"
+scripts/build-tb321fu-bootimg.py --unixnu ../UniXNU --uefi ../uefi-sheng --firmware out/firmware \
+  --ramdisk none --avb-key testkey_rsa4096.pem --out out/boot.img
+```
+
+`CLANG_BIN` names a directory with LLVM 22 `clang`, `lld-link`, `llvm-lib` and `llvm-rc`. `llvm-objcopy` and `llvm-nm`
+are on `PATH`, and for the stage 3 kernel `clang` and `ld.lld`. The key is the AOSP test key,
+`external/avb/test/data/testkey_rsa4096.pem` in AOSP. The firmware builds DEBUG only: RELEASE compiles out the dead man
+log.
+
+The files from the tablet go in `.cache/firmware`, listed in `proprietary-files.txt`. None of them are in this
+repository.
+
+## Firmware
+
+- Mu-Silicium `LanaiPkg` with the board package in `firmware/overlay`. The volume holds open source DXE drivers only,
+  and its one block device is the payload RAM disk. `scripts/check-tb321fu-firmware.py` refuses an FDF with a storage
+  driver or a binary module. `scripts/check-tb321fu-fv.py` checks the built FD: every library its modules link, the
+  storage protocols each image names, and no EFI image inside a data file.
+- `scripts/check-tb321fu-memory-map.py` checks the memory map against the stock `xbl_config` map and
+  `dts/tb321fu.dts`.
+- The boot shim turns the Qualcomm download mode and SDI off (the TCSR word at 0x1FD9000, bits 4 and 5, and the SDI
+  call, as Linux qcom_scm does at boot) and then arms the 30 s hypervisor watchdog, before it copies the FD. It hands
+  SEC the word it read and its results. SEC reads the word back, sets the reboot reason to bootloader, arms the watchdog
+  again and hands the results to DXE. DXE logs them beside its own read of the reason and pings the watchdog at once,
+  every 2 s for 180 s, and once more at ExitBootServices. With the reason set, a bite ends in fastboot. The
+  180 s is `DEAD_MAN_BUDGET` in `board.toml`.
+- Until the log starts, the shim and SEC paint a band of 409600 bytes per stage at the top of the panel (64 rows at the
+  6400 byte stride): green the shim's download mode clear, SDI call and watchdog arm (orange when the clear or the SDI
+  call failed, red when the arm failed), blue the FD copy, cyan SEC entry, yellow SEC's C code, magenta SEC's reboot
+  reason, download mode read back and watchdog (orange when the reason or the read back failed or the dump bits are
+  still set, red when the watchdog arm failed), white the display SMMU detach. The log's first screen clears them.
+- `DEAD_MAN_BITE_PROBE = "TRUE"` in `board.toml` builds the bite probe: DXE masks interrupts after its first ping and
+  spins, and the watchdog bites 30 s later. With no bite in 120 s it sends PSCI SYSTEM_RESET. Off by default.
+- DarwinBoot takes `firmware/patches/darwinboot-lzma-kernel.patch`: a kernel packed as `DBKLZMA1` is expanded with
+  the LZMA decoder of EDK II's `LzmaCustomDecompressLib` before it is parsed, and a stream that does not decode to
+  the size its header gives is refused with `CRC Error`. A refused boot clears the panel to `DARWINBOOT: boot
+  refused` with the check, its detail and the status, and waits for a key before the menu comes back.
+  `scripts/build-tb321fu-firmware.py` applies the patch to a copy of UniXNU's DarwinBoot for the build.
+- `dts/tb321fu.dts` comes from `scripts/gen-board-dts.py`, out of the MicroOS board DTB, the live FDT and `xbl_config`.
+
+## CI
+
+Every artifact file that holds Apple's code or data is encrypted with `age` to two keys, one on the tablet and one on
+the machine that builds the boot images. `.github/age-recipients` holds their public keys. The workflows pin `age`
+1.4.0 and `ipsw` 3.1.758 by sha256. Nothing from the tablet goes into a run or its artifacts.
+
+Actions > package builds on a macOS runner. Each of its three artifacts holds `.age` files and a `SHA256SUMS` of them:
+
+- `kernel`: the prelinked kernel `kernel.macho` and the same kernel packed for DarwinBoot, `kernel.lzma`, with the
+  root policies `root-policies.bin` and the source storage report `source-storage.json`.
+  `scripts/check-tb321fu-kernel.py` reads the linked kernel's symbols: the source storage entry points are defined,
+  `_native_owner_root_authenticated_opens` is defined, so the owner root open gate is compiled in, the RPMB, cached
+  store write and boot reset symbols are absent, `_PE_builtin_boot_args` is the profile's one weak empty
+  string, the bytes of `_verified_root_key` are the public key of `scripts/policies/26C5035r`, `load_init_program`
+  calls the launchd job policy, `_pmap_apply_user_tcr` is defined, `_pmap_user_va_bits` returns 47, the
+  `machdep.virtual_address_size` handler reports 47 and `gT0Sz` holds 17. `scripts/pack-tb321fu-kernel.py` expands
+  the stream again and compares it with `kernel.macho` before it writes it.
+- `data-seed`: two packed Data seeds of the same template and volume UUID, about 20 MiB each, with no account and no
+  automatic login. The run builds each in its own container. `data.dbr` is 237 GiB, for the Data store of stages
+  6c-first, 6c and `routine`. `data-ram.dbr` is 1 GiB, for stages 6a and 6b, whose Data lives in RAM: NativeRamBlock
+  keeps the writes of a disk of at most 2 GiB in kernel memory, one page per written block for the whole boot, and a
+  larger disk takes writes only through the store. The kernel runs in 2 GiB, and swap lands on Data too, so the RAM
+  seed is half of that: a full Data volume reads as out of space rather than out of memory. UniXNU's
+  `make-macos-data-seed.py` and `seed-data-grow.py` take 3 GiB at least, and `patches/unixnu/seed-floor-1gib.patch`
+  lowers both to 1 GiB for the run. Setup Assistant makes the account on the tablet. `scripts/check-tb321fu-seed.py`
+  mounts each seed read only and refuses an account, a home, automatic login, `kcpassword`, `.AppleSetupDone` and
+  `com.apple.SetupAssistant.managed.plist`, and the run refuses a seed of any other size.
+- `trustcache`: `trustcache.bin`, the static, system and app trust caches of the IPSW in one bundle.
+
+The build logs go up in the clear as `kernel-logs`.
+
+Actions > userdata builds the root image for `userdata` with `unixnu build userdata`. `userdata-root.img` holds the OS,
+SystemOS and App disk images of the IPSW, byte for byte, behind UniXNU's `SHNGROOT` manifest, then one table per disk
+image: `OS.vroot`, `SystemOS.vroot` and `App.vroot`, the SHA-256 of every 4 KiB block. ShengUfs, the UFS driver pinned
+in `feeds.toml`, checks every block it reads against its table. `userdata-root.json` lists the offsets, sizes and hashes
+of all six. The Data volume is the Data seed's.
+
+`scripts/make-tb321fu-root-tables.py` makes the tables before the build. It reads each disk image the way the build
+does, writes no copy of it, and checks each table against the signed header in `scripts/policies/26C5035r`.
+`scripts/check-tb321fu-userdata.py` checks the manifest, every disk image and every table against the image, its
+report and those headers, and mounts each disk image read only to refuse an account, a home, automatic login,
+`kcpassword` and the Setup Assistant markers. The report goes up in the clear as `userdata-report`. When the run's
+`upload` input is set, `userdata-root` holds `userdata-root.img.age` and `userdata-root.json`. Both are kept 3 days.
+
+The run's `sign` input signs the three headers with a key the run makes and drops. After the build each disk image is
+copied out of the image one at a time, checked against its whole signed table by VerifiedRoot's C verifier, and
+removed. `root-policies` holds each header, its verification record and the public key, and the run refuses to upload
+any other file or a private key. The record leaves out the key's sha256: every check reads it from the key file and
+compares it with the one the header signs. These files go in `scripts/policies/26C5035r`. Signing again changes the
+headers and the key, never the image.
+
+## Kernel
+
+`patches/xnu-12377/series` runs after UniXNU's series and the SoC patches. `tb321fu-uefi-watchdog.patch` is the kernel
+half of the dead man. With `uefi-watchdog=1` and `autoreset=` the kernel pings the armed hypervisor watchdog once while
+its tunables load, then takes it over at EARLY_BOOT: a kernel thread pings it every 10 s and stops `autoreset=` seconds
+after the takeover, and the bite 20 to 30 s later lands in fastboot. Without `autoreset=`, or with one outside 1 to
+2400 s, it takes nothing over and the bite comes within 30 s. `uefi-watchdog-hang=` stops the pings at the given second
+and masks interrupts in that thread a second later, a hang for the watchdog to end. The takeover, the pings of the first
+minute and one a minute after it, and the deadline or the hang each print a `tb321fu watchdog:` line on the console.
+
+`tb321fu-prelink-text-hint.patch` maps the kernel's `__TEXT` without the contiguous hint when it overlaps
+`__PRELINK_TEXT`: `arm_vm_prot_finalize` maps all of `__PRELINK_TEXT` again, unhinted, on live tables.
+
+`tb321fu-cpu-start-ttep.patch` cleans `cpu_ttep` to memory in `cpu_start` before each core starts: the core loads its
+kernel page table from it with the MMU off, and the boot core wrote it with the caches on.
+
+`sheng-user-va-47bit.patch` gives user address spaces 47 bits. The 4 KiB kernel of UniXNU's BCM2837 target maps 38
+bits with TTBR0, and the macOS user address space reaches 0x7FFFFE000000 (`macos-user-address-space.patch`), so a user
+mapping above 256 GiB passed the VM and panicked at its first fault. User pmaps take a four-level 4 KiB layout with
+T0SZ 17. Each core sets that TCR once it runs at kernel addresses, with TTBR0 walks off until TTBR0 holds the empty
+table or a user table, and TTBR1 keeps the kernel's 38 bits. The PAC error code match of EnhancedPAC2 cores takes the
+same range. The patch is the `T0SZ_USER` hunks of UniXNU-sheng's iPadOS bring-up patch for `proc_reg.h`,
+`arm_init.c`, `start.s`, `pmap.c`, `pmap.h`, `pmap_pt_geometry.h`, `arm_vm_init.c`, `vm_param.h` and `sleh.c`,
+without sheng's comments and none of its other hunks.
+
+`tb321fu-user-va-width.patch` gives user space the same width: `machdep.virtual_address_size` reports 47, which user
+code reads to build its pointer masks, and `gT0Sz` holds 17.
+
+`tb321fu-usb-console.patch` puts the kernel console on the USB cable as a CDC ACM serial port when the boot arguments
+carry `usb-console=1`. Every byte `console_write` and `console_write_unbuffered` take goes into a 512 KiB ring, from the
+first line and with the screen muted too. The ring keeps the first 512 KiB not yet sent and counts the bytes past it as
+dropped. At EARLY_BOOT the kernel reads the USB30_PRIM power and clocks and the DWC3 core, and leaves the controller
+alone when the firmware left it off, collapsing or out of device mode. It turns on no rail, clock, PHY or repeater. It
+halts and resets the DWC3 device side, then routes stream 0x40 through the SMMU: a stream group that bypasses it or
+reaches a VA64 context bank with translation off is kept, and otherwise the stream's exact group, or the highest free
+one, is pointed at the last context bank, set to VA64 with translation off, as Linux and the SM8650 ports do where the
+hypervisor stores a bypass group as a fault. Every register access is a single `ldr` or `str` with no writeback, which
+the hypervisor that traps the SMMU registers can emulate. Then it arms the device side as `1209:0001`, serial
+`TB321FUXNU1`, and the boot goes on. A kernel thread connects it at high speed, answers every 1 ms and sends the ring
+once a reader has held the port open for 50 ms. No bulk OUT transfer is armed, so nothing a reader writes reaches the
+kernel. A panic sends the rest of the ring for up to 12 s at each of its two drains, before the system resets or stops;
+with no reader the watchdog bite can cut the second. Each step prints a `tb321fu usb:` line, a refusal included. The
+thread prints its counters every 10 s for a minute, then every minute, and with them the running cores as a `tb321fu
+cpus:` line, a refused console included.
+
+`configs/tb321fu_macos_defconfig` turns on UniXNU's owner root chain, as UniXNU-sheng does for macOS 27.3. The
+kernel accepts a root that the owner signed policies authenticate, mounts the SystemOS cryptex as a union over `/`
+and starts dyld from its cache, publishes the boot manifest, and mounts the Data volume from the Data seed on
+NativeRamBlock. `-DXNU_TB321FU_OWNER_ROOT=1` in `CONFIG_XNU_EXTRA_CFLAGS`, beside the build's default warning flags,
+turns on the owner check of an authenticated open, which `tb321fu-owner-root-open-gate.patch` keeps out of a kernel
+without that chain.
+
+`tb321fu-source-storage-start.patch` calls `native_source_storage_start` right after `vfsinit`. That function is in the
+source storage archive that `scripts/build-tb321fu-source-storage.py` builds into the kernel. It returns at once when
+none of `native-ufs-probe`, `native-ufs-root` and `native-source-storage` is set. It starts ShengUfs, the UFS driver of
+`feeds.toml`, for `native-ufs-probe` of 2, 7, 10 or 11 alone, or for `native-ufs-root=1` and `native-source-storage=1`
+together. Any other value or mix stops the boot with a panic that names it, and so does `sheng-wifi`, `sheng-dpu` or
+`sheng-dpu-scanout` beside them. Before the driver starts it loads IOStorageFamily, checks that the loaded
+`IOBlockStorageDevice` has the size of the one it compiled, and registers its classes below it, which prints a
+`SourceStorage: classes registered` line. For the root it first opens the root policies DarwinBoot hands over with the
+public key it compiled and loads APFS. After the driver it starts NativeRamBlock on the Data seed and prints
+`SourceStorage: Data disk started`, and a root boot without a seed stops with a panic.
+
+With `sheng-log=1` the root also starts the log writer of `package/BootLog.c` in the window ShengUfs opens over the
+last 32 MiB of `userdata`. Until the driver has read the root layout it waits, with one `tb321fu log: waiting for the
+root layout` line. Any other refusal of the window stops it with `tb321fu log: window refused: <reason>`. Before its
+first write it refuses a window other than 8192 blocks and a GPT check other than 0 (`package/BootLogOpen.h`), with
+`tb321fu log: not started, <reason>`. Every 2 s it writes a text slot, the kernel message buffer, then the version 2
+`SHLOG001` header that MicroOS's `microos-unixnu-log` reads. The header counts the message bytes of a round only when
+their write succeeded. A slot holds the uptime and the root window reads, and once NativeRamBlock has tried the store,
+its `D st=` row. It reads the GPT back every 30 rounds, and it stops for good with a `tb321fu log:` line when the GPT
+changed or after 3 write errors in a row.
+
+`tb321fu-boot-watchdog-policy.patch` calls `sheng_boot_watchdog_policy` of `package/BootWatchdogPolicy.c` in
+`load_init_program` after the Data mount. With `disable-watchdogd=1` it disables `com.apple.watchdogd` in launchd's
+`disabled.plist` and prints a `tb321fu watchdogd:` line. A failure is printed and the boot goes on. The kernel's own
+watchdog thread is not touched.
+
+The build exports ShengUfs at its pin and applies each patch of `patches/ufs/series` alone to it, then all of them. It
+refuses a patch that changes a line outside the ranges the recipe lists for that patch by name, and three fixture
+patches at every build: a change to `RootLayout.h` line 108, a line added inside `hostStopQueue`, and a change to the
+store write at `NativeUfs.cpp` line 1328.
+
+- `0001-tb321fu-mmio-single-access.patch`: every register read is one `ldr` and every write one `str` of a register,
+  at a register offset with no writeback. At stage 4 a load with writeback from an SMMU register faulted.
+- `0002-tb321fu-host-checks.patch`: before the driver reads the UFS host, it runs the power and clock test of probe 2
+  on the UFS_PHY power domain and the AXI and AHB clock branches and refuses to go on when one is off, then refuses a
+  host in MCQ mode (`MEM_CFG` bit 0), since the driver rings the single legacy doorbell. Its lines in `RootQueue.h` go
+  after line 2 and nowhere else. Probe 2 also prints `MEM_CFG`, the auto hibernate timer, both doorbells and the
+  capability bits 24 and 29.
+- `0003-tb321fu-probe-readout.patch`: probe 7 plans the UFS stream's SMMU route for a DMA buffer of the size the root
+  path takes, writes nothing, and prints the plan, every valid stream group and context banks 63 to 70. Probe 10
+  prints the group and bank its route took, and probe 11 every window and data object of the root image.
+
+The archive also holds UniXNU's NativeRamBlock with the two patches of `patches/ramblock`:
+
+- `0001-tb321fu-store-write-through.patch`: ShengUfs at its pin has no cached store write, so the patch takes out that
+  import and the write back path, and the Data store always writes through. The build also compiles the file without
+  the patches, and the symbol check refuses it.
+- `0002-tb321fu-store-stops-the-boot.patch`: with `sheng-data-persist=2` the boot stops with a `NativeRamBlock:
+  persistent store state <n>` panic when the store was not opened (0), was refused or did not open (4), holds no Data
+  of this seed and no reset was asked (7), or failed a write or read (5, with the read or write, its size and its Data
+  offset). Without it NativeRamBlock runs Data from the seed alone, or fails the request and every later write. The
+  build checks that one stop ends the store open and one sits in the direct I/O path's error branch, and
+  `scripts/ufs-cases/PersistStop.cpp` checks the rule.
+
+The build then runs ShengUfs's host checks and its own (`scripts/ufs-cases`) with AddressSanitizer and
+UndefinedBehaviorSanitizer, plans the UFS stream's SMMU route from the stage 5a-smmu readout in
+`scripts/ufs-cases/smmu-5a-smmu.txt`, disassembles the two register accessors, checks the archive's symbols, and exports
+and patches the pin again to compare every file with the stage it compiled `NativeUfs.cpp` from. The archive carries the
+public key of `scripts/policies/26C5035r`. Each header there must name its profile volume's UUID and image sha256 and
+cover the size its verification record checked.
+
+## Payload
+
+From the UniXNU checkout, with the files of the three artifacts decrypted, each with
+`age -d -i <key> -o <file> <file>.age`. The kernel arguments of `board.toml` carry `usb-console=1`, so a payload built
+from them fits stages 4 to 6c (Stages); a `--kernel-arg` replaces the board argument of the same name.
+
+The kernel of stages 3 to 6c carries the entry probe's bars: blue at kernel entry with the MMU off, magenta right before
+the MMU is on, below DarwinBoot's green band. `scripts/prepare-tb321fu-kernel.py` makes it from the plain
+`kernel.macho`: UniXNU's `patch-xnu-entry-probe.py`, then UniXNU's source crypto seal with the payload's kernel
+arguments, then the LZMA pack. It refuses anything but an arm64e kernel collection, and a seal that fails stops it.
+`unixnu build payload` then takes its output with the same `--kernel-arg` list, and `check-tb321fu-payload.py
+--prepared` takes its report (`kernel-probe.lzma.json`) and refuses a payload whose arguments or kernel differ from what
+was sealed. Stages 3 to 6c need the report, and the check refuses a kernel probed with anything but the bars alone
+(`--no-reset`). Stage 4:
+
+```
+../UniXNU-tb321fu/scripts/prepare-tb321fu-kernel.py kernel.macho kernel-probe.lzma --unixnu . --uefi ../uefi-sheng \
+  --kernel-arg autoreset=180
+UNIXNU_UNIQUE_CHIP_ID=$(cat ~/keys/tb321fu/unique-chip-id) ./unixnu build payload -D ../UniXNU-tb321fu \
+  --os macos-27.3-26C5035r --kernel kernel-probe.lzma --trust-cache trustcache.bin --data-ramdisk data.dbr \
+  --kernel-arg autoreset=180
+../UniXNU-tb321fu/scripts/check-tb321fu-payload.py out/tb321fu/macos-27.3-26C5035r/tb321fu_macos/payload/payload.img \
+  --stage 4 --unique-chip-id-file ~/keys/tb321fu/unique-chip-id --prepared kernel-probe.lzma.json
+```
+
+Stage 4-smp takes `--kernel-arg smp=1` in both argument lists and `--stage 4-smp`.
+
+`unique-chip-id` is a random 64 bit value made once for this tablet and kept outside every checkout. The keychain key
+derives from it. It is in no repository and no CI run, and the payload and the boot image that carry it are not
+published.
+
+The payload's device tree names the Data seed `PackedRAMDisk` (`packed_data_ramdisk` in `board.toml`): DarwinBoot
+hands the packed file to the kernel, where a dense copy would take the volume's whole container.
+`check-tb321fu-payload.py` refuses a DBRDISK1 seed without that record. It reads the seed each entry's `initrd`
+names: at stages 6a and 6b it refuses one above 1 GiB, and at 6c-first, 6c and `routine` one of 2 GiB or less.
+
+The payload's device tree also sets `/chosen` `kernel-ctrr-to-be-enabled` to 0 (`[adt.chosen.u32]` in `board.toml`).
+iBoot writes it on Apple SoCs. This SoC has no CTRR, and XNU's dtrace start asserts without the property.
+
+`/defaults` `vmm-present` is 1 (`[adt.defaults.u32]`). This SoC has no Apple PMGR, and with it AMFI waits for none.
+`unixnu build payload` then builds a storage root payload with the packed kernel. macOS also reads it as running in a
+virtual machine.
+
+The payload carries the root policies as `kernel.macho.vroot` (`root_policies` in `board.toml`). Every payload build
+takes `root-policies.bin` of the kernel artifact from `build/tb321fu-source-storage` in the UniXNU tree. From stage 6a
+`check-tb321fu-payload.py` takes it with `--root-policies` and `source-storage.json` with `--storage-report`. It refuses
+a bundle other than the report's, a header other than the committed one in `scripts/policies/26C5035r`, a key other
+than the committed public key, a device tree without the `RootPolicies` record, and a `vmm-present` other than 1.
+
+The payload FAT is 56 MiB (`size_mib` in `board.toml`) and holds the 23 MiB `kernel.lzma`, the Data seed of about 20
+MiB and the trust cache. The 136 MiB plain kernel does not fit the ABL budget.
+
+`scripts/check-tb321fu-adt.py --payload payload.img --live-dts live.dts` checks what the payload's device tree gives the
+kernel against the tablet's live device tree: the DRAM is `RAM_High` of `MemoryMapLib` and the largest run of the live
+`/memory` ranges with no live reserved region inside, the DarwinBoot window is `owned_memory_size` of `board.toml`
+(2 GiB) and fits in it, no writable UEFI region overlaps a live no-map region, `/chosen` carries
+`kernel-ctrr-to-be-enabled` as 0, and the cores, their cluster types, the boot core, the timebase and the PSCI method
+are the tablet's.
+
+## Stages
+
+Each bring-up boot has a stage. Stage 1 boots the UEFI alone; from stage 2 `check-tb321fu-payload.py --stage` checks the
+payload against its stage. An xnu entry holds only `id`, `title`, `type`, `path`, `initrd`, `args` and `enabled`. No
+menu choice adds arguments at boot. Its arguments are `-v`, `vc-text=1`, the dead man arguments `uefi-watchdog=1` and
+`autoreset=` (1 to 2400 s) on every stage but `routine`, `uefi-watchdog-hang=` (1 to the autoreset less 10 s) on stage 3
+only, `usb-console=1` on stages 4 to 6c, `smp=1` on stage 4-smp only and never beside `native-ufs-probe`,
+`native-ufs-root`, `native-source-storage`, `sheng-log` or `sheng-data-persist`, and the storage arguments of its stage,
+nothing else. From stage 6a they also carry `disable-watchdogd=1`, and `sched_preemption_disable_debug_mode=0` and
+`interrupt-masked-debug-mode=0`, which turn off the development kernel's scheduler checks whose default mode panics.
+The numbers are decimals with no leading zero: XNU reads a leading 0 as octal.
+
+| Stage | Boot | Storage arguments |
+|---|---|---|
+| `1` | the UEFI menu and the dead man, no payload | none |
+| `2` | the payload from RAM | none |
+| `3` | kernel entry | none |
+| `4` | USB console | none |
+| `4-smp` | USB console, all eight cores (`smp=1`) | none |
+| `4b` | slot a, from RAM | none |
+| `5a-hc` | read of the UFS host, its clocks and its power | `native-ufs-probe=2` |
+| `5a-smmu` | read of the SMMU and the plan of the UFS route | `native-ufs-probe=7` |
+| `5a` | probe of the userdata bounds | `native-ufs-probe=10` |
+| `5c` | probe of the storage windows, after the root image write | `native-ufs-probe=11` |
+| `6a` | root on userdata, no writes | `native-ufs-root=1 native-source-storage=1` |
+| `6b` | the log | those of `6a` and `sheng-log=1` |
+| `6c-first` | the Data store, first boot | those of `6b` and `sheng-data-persist=2 data-reset=1` |
+| `6c` | the Data store | those of `6b` and `sheng-data-persist=2` |
+| `routine` | `boot_a`, flashed | those of `6c` |
+
+At stage 3 the kernel runs on the boot core through IOKit, the BSD start and APFS to `Waiting on` the root IOMedia
+(2026-12-07). It takes the watchdog over 492 ms after its first ping and pings it every 10 s. With `autoreset=120` the
+pings stop 120 s after the takeover, and the bite lands in fastboot 163 s after `fastboot boot`. With
+`uefi-watchdog-hang=60` they stop 60 s after the takeover, and the bite lands in fastboot 104 s after `fastboot boot`.
+
+At stage 4 the kernel console reaches the host over the USB cable from the kernel's first line, 186 lines up to the
+deadline line (2026-12-08). With `autoreset=180` the pings stop 180 s after the takeover, and the bite lands in fastboot
+222 s after `fastboot boot`. At stage 4-smp all eight cores run from the first `tb321fu cpus:` line at 10 s to the
+deadline, and the bite lands in fastboot 223 s after `fastboot boot`. At stage 4b the ABL applies its stock `dtbo_a`
+overlay to the image's device tree, the kernel reaches the same deadline with slot a active, and the bite lands in
+fastboot 224 s after `fastboot boot`.
+
+## USB console
+
+On a Linux host the console is a `/dev/ttyACM` port. `scripts/read-tb321fu-console.py --out <dir>` waits for `1209:0001`
+with serial `TB321FUXNU1`, opens it read only, checks that the opened node is that port, sets raw mode and writes three
+files: `console.log`, each line with the host time and the seconds since the first byte, `console.raw`, the bytes as
+sent, and `capture.log`, when the port came and went. It never writes to the port, and it sets the line settings
+`cdc_acm` starts with (9600 baud, 8 bits, `HUPCL`, `CLOCAL`), so its open sends no line coding while nothing else has
+changed them. The host's `cdc_acm` driver sends the line coding once when the port appears, raises DTR and RTS when it
+is opened and drops them when it is closed; the console answers these requests and acts on DTR alone. It ends after
+`--seconds` (900) or 60 s after the port went away: rc 0 with bytes, 2 when the port never came, 4 when it came and
+never opened, 3 when it opened and sent nothing.
+
+The port needs read access for the user, and ModemManager kept off it:
+
+```
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="0001", ATTRS{serial}=="TB321FUXNU1", OWNER="<user>", MODE="0600", ENV{ID_MM_DEVICE_IGNORE}="1"
+```
+
+## Boot image
+
+Header v2: gzip of the board's BootShim (`firmware/BootShim/BootShim.S`) and the FD as the kernel, the stock device tree
+`006.dtb` in the DTB section with the `[[bootimg.dtb_node]]` nodes of `board.toml` added, and an AVB footer for the 96
+MiB `boot_a`. The one node is `/reserved-memory/splash_region`: without it the ABL powers the panel down before the
+jump. The builder refuses a stock device tree other than the one `dtb_sha256` in `board.toml` names, and a kernel and
+ramdisk past the ABL budget of 87547904 bytes.
+
+## License
+
+GPL-2.0-or-later, see [LICENSE](LICENSE). Files from other projects keep their own license, with the texts in
+[LICENSES](LICENSES):
+
+- APSL-2.0: `patches/xnu-12377/sheng-kernel-stack-shift.patch` (UniXNU/UniXNU-sheng@68800685) and
+  `sheng-user-va-47bit.patch` (UniXNU/UniXNU-sheng@1dea4c65), each with its BSD-2-Clause-Patent notice,
+  `tb321fu-prelink-text-hint.patch`, `tb321fu-cpu-start-ttep.patch`,
+  `tb321fu-owner-root-open-gate.patch` and `tb321fu-exit-trace-gate.patch`, the `osfmk/conf/files.arm64` part of
+  `tb321fu-uefi-watchdog.patch`, and the `osfmk/conf/files.arm64`, `osfmk/console/serial_console.c` and
+  `osfmk/kern/debug.c` parts of `tb321fu-usb-console.patch`, `tb321fu-source-storage-start.patch`,
+  `tb321fu-boot-watchdog-policy.patch` and `tb321fu-user-va-width.patch`: changes to
+  Apple's XNU, each with a dated notice line in every file it changes. The `IOBlockStorageDevice.cpp` that
+  `scripts/build-tb321fu-source-storage.py` writes from IOStorageFamily-337.100.1 for each kernel build carries one too.
+- BSD-2-Clause-Patent: `PlatformSecLib`, `PlatformPeiLib`, `tb321fu.dsc` and `tb321fu.fdf` in
+  `firmware/overlay/Platforms/Lenovo/tb321fuPkg` (Mu-Silicium and EDK2), the workflows in `.github/workflows` (UniXNU),
+  `scripts/tb321fu_symbols.py` (the symbol reader of `patch-xnu-entry-probe.py` in UniXNU@0c1bac3d, limited to the
+  kernel's own fileset entry), `firmware/patches/darwinboot-lzma-kernel.patch`, written for DarwinBoot in UniXNU
+  under its license, and `patches/unixnu/seed-floor-1gib.patch`, a change to UniXNU's `make-macos-data-seed.py` and
+  `seed-data-grow.py`. Also the patches in `patches/ufs` and the fixture patches in `scripts/ufs-cases`, changes to
+  `NativeUfs.cpp`, `RootQueue.h` and `RootLayout.h` of UniXNU/ShengUfs@99d8bcd3, whose SPDX lines name
+  BSD-2-Clause-Patent, the patches in `patches/ramblock`, changes to `drivers/RamBlock/NativeRamBlock.cpp` of
+  UniXNU@0c1bac3d, `package/SourceStorage.cpp`, `SourceRootPolicies.cpp`, `SourceRootBinding.cpp` and
+  `SourceStorageGate.h`, from `package` of UniXNU/UniXNU-sheng@1dea4c65, Copyright (c) 2026, UniXNU contributors, and
+  `scripts/build-tb321fu-source-storage.py`, written after `build-sheng-source-storage.py` in UniXNU@0c1bac3d. The
+  kernel built here carries ShengUfs, Copyright (c) 2026, blu-sharky, whose `LICENSE` is BSD-2-Clause.
+- BSD-2-Clause: `MemoryMapLib`, `Include/DXE.inc` and `Include/APRIORI.inc` in the same package, in the form of
+  Mu-Silicium's OnePlus `giuliaPkg` (as in UniXNU/uefi-sheng@66421cb7), with the regions of the tablet's own XBL
+  memory map, and `firmware/overlay/Resources/Configs/tb321fu.toml` and `firmware/BootShim/BootShim.S` from
+  Mu-Silicium.
+- BSD-3-Clause: `dts/tb321fu.dts`, generated from the MicroOS board device tree.
+- MIT: `DeadManLib`, `Include/Library/DeadManLib.h` and `Include/DeadManShared.h` in the same package, written after
+  `BootReset.c` in hannana-26/UniXNU-houji-ios27, and `osfmk/arm64/tb321fu_watchdog.c` of
+  `patches/xnu-12377/tb321fu-uefi-watchdog.patch`, written after `BootReset.c` in hannana-26/UniXNU-houji-ios27 and
+  UniXNU/UniXNU-sheng@1dea4c65, with the SMC call of their `smc2`, and `osfmk/arm64/tb321fu_usb_console.c` of
+  `patches/xnu-12377/tb321fu-usb-console.patch`, whose DWC3 endpoint, control transfer and CDC ACM descriptor code
+  comes from `usb/Dwc3.c` of FFT-infra/QcomXnuUsbDebug@ab6e3635, itself from `usb_dwc3.c` of AsahiLinux/m1n1 v1.4.17
+  (Copyright The Asahi Linux Contributors), and `package/BootWatchdogPolicy.c`, from `package/BootWatchdogPolicy.c`
+  of UniXNU/UniXNU-sheng@1dea4c65 (Copyright (c) 2026, UniXNU contributors), cut to the watchdogd policy, and
+  `package/BootLog.c`, cut from `package/BootLog.c` of the same commit to its header, message buffer and Data row,
+  with its open rule in `package/BootLogOpen.h`.

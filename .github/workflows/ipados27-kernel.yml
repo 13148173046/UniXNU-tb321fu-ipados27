@@ -1,0 +1,134 @@
+# Copyright (c) 2026, UniXNU contributors. All rights reserved.
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# iPadOS 27.0.1 (24A446) kernel first pass for TB321FU:
+#   configure -> fetch -> build kernel (sheng iOS storage stack) -> check -> pack LZMA -> age encrypt -> upload.
+# Kept separate from the macOS 27.3 baseline package.yml so the macOS flow stays intact in git history.
+name: ipados27-kernel
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ipados27-kernel-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+  OS_PROFILE: ipados-27.0.1-24A446
+
+jobs:
+  kernel:
+    runs-on: macos-26
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: device
+          persist-credentials: false
+      - name: UniXNU
+        run: |
+          set -euo pipefail
+          commit=$(python3 -c 'import tomllib; print(tomllib.load(open("device/upstream.toml", "rb"))["unixnu"]["commit"])')
+          git clone --filter=blob:none https://github.com/UniXNU/UniXNU.git UniXNU
+          git -C UniXNU checkout "$commit"
+          git -C UniXNU submodule update --init --recursive --depth 1
+      - name: tools
+        run: |
+          set -euo pipefail
+          brew install dtc llvm lld cmake mtools
+          brew list --versions dtc llvm lld cmake mtools
+          df -h .
+      - name: age
+        env:
+          AGE_VERSION: 1.4.0
+          AGE_SHA256: 4df1e454ac5385da12332df159e74c1c834cd59aac80dc084d0dcac3a9ce4876
+        run: |
+          set -euo pipefail
+          archive=age-v${AGE_VERSION}-darwin-arm64.tar.gz
+          curl -fsSL -o "$RUNNER_TEMP/$archive" "https://github.com/FiloSottile/age/releases/download/v$AGE_VERSION/$archive"
+          echo "$AGE_SHA256  $RUNNER_TEMP/$archive" | shasum -a 256 -c
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/age/age" --version
+      - name: sources
+        working-directory: UniXNU
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ./unixnu defconfig tb321fu_ipados27_defconfig -D ../device --os "$OS_PROFILE"
+          ./unixnu fetch -D ../device --os "$OS_PROFILE"
+          ./unixnu fetch ShengUfsPort -D ../device --os "$OS_PROFILE"
+      - name: trust cache
+        working-directory: UniXNU
+        run: |
+          set -euo pipefail
+          out=../out/trustcache
+          mkdir -p "$out"
+          ./unixnu ipsw fetch StaticTrustCache Cryptex1,SystemTrustCache Cryptex1,AppTrustCache -D ../device --os "$OS_PROFILE" \
+            | grep -v '^== ' > "$out/members.txt"
+          tr '\n' '\0' < "$out/members.txt" | xargs -0 python3 scripts/bundle-ipsw-trust.py "$out/trustcache.bin"
+          cd "$out"
+          shasum -a 256 trustcache.bin trustcache.bin.json
+          cat trustcache.bin.json
+          for f in trustcache.bin trustcache.bin.json; do age -R "$GITHUB_WORKSPACE/device/.github/age-recipients" -o "$f.age" "$f"; done
+          shasum -a 256 trustcache.bin.age trustcache.bin.json.age > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: trustcache
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            out/trustcache/trustcache.bin.age
+            out/trustcache/trustcache.bin.json.age
+            out/trustcache/SHA256SUMS
+      - name: kernel
+        working-directory: UniXNU
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ./unixnu build kernel -D ../device --os "$OS_PROFILE"
+          work=$(./unixnu status --json -D ../device --os "$OS_PROFILE" | python3 -c 'import json, sys; print(json.load(sys.stdin)["output"])')
+          mkdir -p ../out/kernel
+          cp "$work/kernel/kernel.macho" "$work/kernel/kernel.json" ../out/kernel/
+          cp "$work/tree/build/sheng-source-storage/root-policies.bin" ../out/kernel/root-policies.bin
+          cp "$work/tree/build/sheng-source-storage/report.json" ../out/kernel/source-storage.json
+          python3 ../device/scripts/check-tb321fu-ipados27-kernel.py ../out/kernel/kernel.macho \
+            --policies "../device/scripts/policies/${OS_PROFILE##*-}" | tee ../out/kernel/kernel-check.json
+          python3 ../device/scripts/pack-tb321fu-kernel.py ../out/kernel/kernel.macho ../out/kernel/kernel.lzma \
+            | tee ../out/kernel/kernel-lzma.json
+          cd ../out/kernel
+          shasum -a 256 kernel.macho kernel.lzma kernel.json kernel-lzma.json root-policies.bin source-storage.json kernel-check.json | tee SHA256SUMS.plain
+          for f in kernel.macho kernel.lzma kernel.json kernel-lzma.json root-policies.bin source-storage.json; do
+            age -R "$GITHUB_WORKSPACE/device/.github/age-recipients" -o "$f.age" "$f"
+          done
+          shasum -a 256 kernel.macho.age kernel.lzma.age kernel.json.age kernel-lzma.json.age root-policies.bin.age \
+            source-storage.json.age kernel-check.json > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: kernel
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            out/kernel/kernel.macho.age
+            out/kernel/kernel.lzma.age
+            out/kernel/kernel.json.age
+            out/kernel/kernel-lzma.json.age
+            out/kernel/root-policies.bin.age
+            out/kernel/source-storage.json.age
+            out/kernel/kernel-check.json
+            out/kernel/SHA256SUMS
+            out/kernel/SHA256SUMS.plain
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: kernel-logs
+          retention-days: 3
+          if-no-files-found: ignore
+          path: UniXNU/out/tb321fu/*/*/logs/
