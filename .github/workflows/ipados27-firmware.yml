@@ -82,6 +82,14 @@ jobs:
             --revision "${GITHUB_SHA::12}" \
             --target DEBUG \
             -j "$(nproc)"
+      - name: firmware diagnostics
+        if: failure()
+        run: |
+          find UniXNU/out -name 'basetools.log' -o -name 'firmware.log' | while IFS= read -r f; do
+            echo "=== $f"
+            grep -n -i -E 'error|fatal|undefined reference|cannot find|No such file' "$f" | tail -n 40 || true
+            tail -n 60 "$f" || true
+          done
       - name: verify outputs
         run: |
           set -euo pipefail
