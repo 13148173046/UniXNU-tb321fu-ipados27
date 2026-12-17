@@ -30,9 +30,12 @@ jobs:
         run: |
           set -euo pipefail
           commit=$(python3 -c 'import tomllib; print(tomllib.load(open("device/upstream.toml", "rb"))["unixnu"]["commit"])')
+          grow=$(python3 -c 'import tomllib; print(tomllib.load(open("device/upstream.toml", "rb"))["unixnu"]["seed_grow_commit"])')
           git clone --filter=blob:none https://github.com/UniXNU/UniXNU.git UniXNU
           git -C UniXNU checkout "$commit"
           git -C UniXNU submodule update --init --recursive --depth 1
+          # Pinned grow script waits for the APFS container to publish on macOS 26.
+          git -C UniXNU checkout "$grow" -- scripts/seed-data-grow.py
           cp device/scripts/build-sheng-source-storage.py UniXNU/scripts/build-sheng-source-storage.py
           grep -q _emit_weak_defaults UniXNU/scripts/build-sheng-source-storage.py
       - name: tools
