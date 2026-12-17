@@ -116,6 +116,10 @@ jobs:
           shasum -a 256 kernel.macho.age kernel.lzma.age kernel.json.age kernel-lzma.json.age root-policies.bin.age \
             source-storage.json.age kernel-check.json > SHA256SUMS
           cat SHA256SUMS
+      - name: kernel diagnostics
+        if: failure()
+        run: |
+          find UniXNU/out -name 'kernel.failed.json' -print -exec cat {} \; || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: kernel
