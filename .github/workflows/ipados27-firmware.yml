@@ -38,6 +38,7 @@ jobs:
             Common/Mu_OEM_Sample \
             Silicium-ACPI \
             Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl
+          git -C uefi-sheng/Mu_Basecore submodule update --init --depth 1 BaseTools/Source/C/BrotliCompress/brotli
           git -C uefi-sheng rev-parse HEAD
           ls uefi-sheng/Mu_Basecore/BaseTools >/dev/null
       - name: stock firmware inputs
