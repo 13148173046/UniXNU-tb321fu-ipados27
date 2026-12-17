@@ -127,6 +127,11 @@ DEAD_MAN_BITE_PROBE = "FALSE"
 [bootimg]
 dtb = ".cache/firmware/dtb/006.dtb"
 dtb_sha256 = "069b18f2f34da7b81ca95a3459add999d6f6a22e670b0ba2380fdcd27cf9869b"
+# Bring-up fallback when the tablet's dtb partition has not been dumped yet: the
+# seventh SM8650 (Cliffs/PineappleP, PRC, board-id 0 0) FDT from stock vendor_boot.
+# It passes the same ABL selection gates, but is not the exact Lenovo board DTB.
+dtb_fallback = "firmware/proprietary/vendor_boot_dtb6.dtb"
+dtb_fallback_sha256 = "5a371e2f7bf02524113457ff42f134798f1390da880f44632278ab7c1d66bf5b"
 abl_budget = 87547904
 
 [bootimg.avb]
