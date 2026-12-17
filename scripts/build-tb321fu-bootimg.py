@@ -88,8 +88,18 @@ def main():
     avb = board['bootimg']['avb']
     partition = board['package']['boot_partition_bytes']
     dtb = args.dtb or DEVICE / board['bootimg']['dtb']
+    stock_dtb = True
     if sha256(dtb.read_bytes()) != board['bootimg']['dtb_sha256']:
-        raise SystemExit(f'{dtb} is not the stock device tree board.toml pins ({board["bootimg"]["dtb_sha256"][:12]})')
+        fallback = board['bootimg'].get('dtb_fallback')
+        if fallback:
+            fallback_path = DEVICE / fallback
+            if args.dtb is None and fallback_path.is_file() and \
+                    sha256(fallback_path.read_bytes()) == board['bootimg'].get('dtb_fallback_sha256'):
+                dtb = fallback_path
+                stock_dtb = False
+        if stock_dtb:
+            raise SystemExit(f'{dtb} is not the stock device tree board.toml pins ({board["bootimg"]["dtb_sha256"][:12]})')
+        print(f'WARNING: using gate-checked fallback DTB {dtb} (not stock 006.dtb)', file=sys.stderr)
     stock = dtb.read_bytes()
 
     firmware = checked_firmware(args.firmware)
@@ -149,6 +159,7 @@ def main():
     args.out.write_bytes(built)
     report = {'image': str(args.out), 'image_sha256': sha256(built), 'image_bytes': len(built),
               'fd_sha256': sha256(firmware), 'dtb_sha256': sha256(device_tree), 'stock_dtb_sha256': sha256(stock),
+              'stock_dtb': stock_dtb, 'dtb_fallback': None if stock_dtb else str(dtb.relative_to(DEVICE)),
               'shim_sha256': sha256(shim), 'kernel_sha256': sha256(parts['kernel']),
               'shim_bytes': len(shim), 'kernel_image_size': image_size, 'ramdisk_bytes': len(ramdisk),
               'abl_budget': board['bootimg']['abl_budget'], 'abl_margin': margin, 'avb_salt': salt, 'checks': checks,
