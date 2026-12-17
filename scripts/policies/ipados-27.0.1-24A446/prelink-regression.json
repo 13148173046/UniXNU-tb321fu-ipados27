@@ -60,6 +60,9 @@
     },
     "com.apple.driver.AppleM2ScalerCSCDriver": {
       "0xfffffe000ad94128": 1
+    },
+    "com.apple.filesystems.apfs": {
+      "0xfffffe000ad94128": 1
     }
   }
 }
