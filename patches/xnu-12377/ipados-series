@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Device patches that also apply to the iPadOS 27 profile. The macOS device
+# series (series) carries desktop-only work; the prelink fixture only needs the
+# guarded stack alignment shift so AMFI's PAGE_SHIFT_CONST slot can bind to
+# unixnu_kernel_stack_shift.
+sheng-kernel-stack-shift.patch
