@@ -38,6 +38,21 @@ jobs:
           git -C UniXNU checkout "$grow" -- scripts/seed-data-grow.py
           cp device/scripts/build-sheng-source-storage.py UniXNU/scripts/build-sheng-source-storage.py
           grep -q _emit_weak_defaults UniXNU/scripts/build-sheng-source-storage.py
+          # Turnip's darwin ABI headers live in the upstream Adreno740 submodule;
+          # make every prepared tree link it alongside the selected components.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('UniXNU/scripts/unixnu/tree.py')
+          s = p.read_text()
+          needle = "    if not (tree / 'package').is_symlink():\n"
+          insert = ("    adreno = ctx.root / 'drivers/Adreno740'\n"
+                    "    if adreno.is_dir() and not (tree / 'drivers/Adreno740').exists():\n"
+                    "        _link(adreno, tree / 'drivers/Adreno740')\n")
+          if 'drivers/Adreno740' not in s:
+              if needle not in s:
+                  raise SystemExit('tree.py: package check anchor missing')
+              p.write_text(s.replace(needle, insert + needle, 1))
+          PY
       - name: tools
         run: |
           set -euo pipefail
@@ -95,9 +110,7 @@ jobs:
             exit 1
           fi
           df -h .
-          ./unixnu build runtime kernel --init-data \
-            --local-module "driver:Adreno740=$PWD/drivers/Adreno740" \
-            -D ../device --os "$OS_PROFILE"
+          ./unixnu build runtime kernel --init-data -D ../device --os "$OS_PROFILE"
           work=$(./unixnu status --json -D ../device --os "$OS_PROFILE" | python3 -c 'import json, sys; print(json.load(sys.stdin)["output"])')
           mkdir -p ../out/kernel
           cp "$work/kernel/kernel.macho" "$work/kernel/kernel.json" ../out/kernel/
@@ -178,9 +191,9 @@ jobs:
             echo "=== $f"
             tail -n 80 "$f"
           done
-          for f in UniXNU/.cache/mesa-tu-ios27-configure.log UniXNU/.cache/mesa-tu-ios27-build.log \
-                   UniXNU/.cache/mesa-tu-ios27-build.log UniXNU/out/tb321fu/*/*/payload/payload.log; do
-            [ -f "$f" ] && { echo "=== $f"; tail -n 60 "$f"; }
+          find UniXNU/out \( -name 'mesa-tu-*.log' -o -name 'payload.log' \) -type f | while IFS= read -r f; do
+            echo "=== $f"
+            tail -n 80 "$f"
           done
           find UniXNU/out -name '*.log' -newermt '-30 minutes' | head -n 20
       - name: upload reports
