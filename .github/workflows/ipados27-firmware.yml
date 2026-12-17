@@ -1,0 +1,105 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# TB321FU iPadOS 27.0.1 (24A446) UEFI firmware build:
+#   uefi-sheng (Mu-Silicium) + Mu_Basecore -> firmware/overlay -> EDK II CLANGPDB DEBUG FD -> guards.
+name: ipados27-firmware
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ipados27-firmware-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+
+jobs:
+  firmware:
+    runs-on: macos-26
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: device
+          persist-credentials: false
+      - name: UniXNU and uefi-sheng
+        run: |
+          set -euo pipefail
+          unixnu_commit=$(python3 -c 'import tomllib; print(tomllib.load(open("device/upstream.toml", "rb"))["unixnu"]["commit"])')
+          uefi_commit=$(python3 -c 'import tomllib; print(tomllib.load(open("device/upstream.toml", "rb"))["uefi"]["commit"])')
+          git clone --filter=blob:none https://github.com/UniXNU/UniXNU.git UniXNU
+          git -C UniXNU checkout "$unixnu_commit"
+          git -C UniXNU submodule update --init --recursive --depth 1
+          git clone --filter=blob:none https://github.com/UniXNU/uefi-sheng.git uefi-sheng
+          git -C uefi-sheng checkout "$uefi_commit"
+          git -C uefi-sheng submodule update --init --depth 1 \
+            Mu_Basecore \
+            Common/Mu \
+            Common/Mu_OEM_Sample \
+            Silicium-ACPI \
+            Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl
+          git -C uefi-sheng rev-parse HEAD
+          ls uefi-sheng/Mu_Basecore/BaseTools >/dev/null
+      - name: local edk2 source
+        run: |
+          set -euo pipefail
+          cp device/local.toml.example device/local.toml
+          cat device/local.toml
+      - name: tools
+        run: |
+          set -euo pipefail
+          brew install dtc llvm lld cmake mtools
+          brew list --versions dtc llvm lld cmake mtools
+          df -h .
+      - name: CLANG_BIN
+        run: |
+          set -euo pipefail
+          export PYTHONPATH="$PWD/UniXNU/scripts"
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          from unixnu.util import clang_bin
+          print('CLANG_BIN=' + clang_bin('toolchain'))
+          PY
+          cat "$GITHUB_ENV" | tail -1
+      - name: build firmware
+        run: |
+          set -euo pipefail
+          mkdir -p out/firmware
+          python3 device/scripts/build-tb321fu-firmware.py \
+            --unixnu UniXNU \
+            --uefi uefi-sheng \
+            --record out/firmware \
+            --revision "${GITHUB_SHA::12}" \
+            --target DEBUG \
+            -j "$(sysctl -n hw.ncpu)"
+      - name: verify outputs
+        run: |
+          set -euo pipefail
+          ls -lh out/firmware
+          python3 - <<'PY'
+          import json, pathlib, hashlib
+          d = pathlib.Path('out/firmware')
+          for name in ('firmware.json', 'build-guard.json', 'memory-map.json', 'fv-modules.json'):
+              o = json.loads((d / name).read_text())
+              print(name, o.get('result', 'ok'))
+          fd = d / 'SILICIUM_UEFI.fd'
+          print('fd bytes', fd.stat().st_size, 'sha256', hashlib.sha256(fd.read_bytes()).hexdigest())
+          PY
+          (cd out/firmware && shasum -a 256 SILICIUM_UEFI.fd firmware.json build-guard.json memory-map.json fv-modules.json fv-modules.txt > SHA256SUMS)
+      - name: upload firmware
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: firmware
+          path: |
+            out/firmware/SILICIUM_UEFI.fd
+            out/firmware/firmware.json
+            out/firmware/build-guard.json
+            out/firmware/memory-map.json
+            out/firmware/fv-modules.json
+            out/firmware/fv-modules.txt
+            out/firmware/SHA256SUMS
+            out/firmware/*.log
+          if-no-files-found: warn
