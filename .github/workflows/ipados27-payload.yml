@@ -95,7 +95,9 @@ jobs:
             exit 1
           fi
           df -h .
-          ./unixnu build runtime kernel --init-data -D ../device --os "$OS_PROFILE"
+          ./unixnu build runtime kernel --init-data \
+            --local-module "driver:Adreno740=$PWD/drivers/Adreno740" \
+            -D ../device --os "$OS_PROFILE"
           work=$(./unixnu status --json -D ../device --os "$OS_PROFILE" | python3 -c 'import json, sys; print(json.load(sys.stdin)["output"])')
           mkdir -p ../out/kernel
           cp "$work/kernel/kernel.macho" "$work/kernel/kernel.json" ../out/kernel/
