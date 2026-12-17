@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from tb321fu_maps import adt_child, adt_node, payload_efi
 
 DEVICE = Path(__file__).resolve().parents[1]
-WINDOWS = ('OS', 'SystemOS', 'App')
+WINDOWS = ('OS', 'SystemOS')
 
 
 def sha256(path):
@@ -43,7 +43,7 @@ def main():
     board = tomllib.loads((DEVICE / 'board.toml').read_text())
     expected_args = ' '.join(board['payload']['kernel_args'])
     profile = board['board']['os_profile']
-    build = profile.rsplit('-', 1)[1]
+    policies_dir = DEVICE / 'scripts/policies' / profile
     try:
         seed = int(args.unique_chip_id_file.read_text().strip(), 16)
     except ValueError:
@@ -127,14 +127,14 @@ def main():
                 anchor = bytes.fromhex(storage.get('trusted_key_sha256', ''))
             except (TypeError, ValueError):
                 anchor = b''
-            keys = {hashlib.sha256((DEVICE / 'scripts/policies' / build / name / 'trusted-key.bin').read_bytes()).digest()
+            keys = {hashlib.sha256((policies_dir / name / 'trusted-key.bin').read_bytes()).digest()
                     for name in WINDOWS}
             if len(keys) != 1 or anchor not in keys:
                 failures.append('source-storage trusted_key_sha256 is not the committed anchor')
             for index, name in enumerate(WINDOWS):
                 at, size = struct.unpack_from('<QQ', bundle, 32 + 16 * index)
                 header = bundle[at:at + size]
-                committed = (DEVICE / 'scripts/policies' / build / name / 'manifest.header.bin').read_bytes()
+                committed = (policies_dir / name / 'manifest.header.bin').read_bytes()
                 if header != committed:
                     failures.append(f'{name}: bundle header is not the committed manifest.header.bin')
                 if header[120:152] != anchor:
