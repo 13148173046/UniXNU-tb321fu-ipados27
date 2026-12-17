@@ -105,7 +105,7 @@ jobs:
           cp "$work/tree/build/sheng-source-storage/root-policies.bin" ../out/kernel/root-policies.bin
           cp "$work/tree/build/sheng-source-storage/report.json" ../out/kernel/source-storage.json
           python3 ../device/scripts/check-tb321fu-ipados27-kernel.py ../out/kernel/kernel.macho \
-            --policies "../device/scripts/policies/${OS_PROFILE##*-}" | tee ../out/kernel/kernel-check.json
+            --policies "../device/scripts/policies/${OS_PROFILE}" | tee ../out/kernel/kernel-check.json
           python3 ../device/scripts/pack-tb321fu-kernel.py ../out/kernel/kernel.macho ../out/kernel/kernel.lzma \
             | tee ../out/kernel/kernel-lzma.json
           cd ../out/kernel
