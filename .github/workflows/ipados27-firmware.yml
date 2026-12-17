@@ -40,7 +40,12 @@ jobs:
             Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl
           git -C uefi-sheng rev-parse HEAD
           ls uefi-sheng/Mu_Basecore/BaseTools >/dev/null
-      - name: local edk2 source
+      - name: stock firmware inputs
+        run: |
+          set -euo pipefail
+          mkdir -p device/.cache/firmware
+          cp device/firmware/proprietary/xbl_config_a device/.cache/firmware/xbl_config_a
+          echo "3957eca2bde7ac62f48dd561a8d9861228da894aec7e32cfebdfc75528bbb225  device/.cache/firmware/xbl_config_a" | sha256sum -c -      - name: local edk2 source
         run: |
           set -euo pipefail
           cp device/local.toml.example device/local.toml
