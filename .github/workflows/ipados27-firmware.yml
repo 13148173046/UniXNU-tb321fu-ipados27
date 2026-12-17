@@ -13,12 +13,9 @@ concurrency:
   group: ipados27-firmware-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
-
 jobs:
   firmware:
-    runs-on: macos-26
+    runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -51,18 +48,23 @@ jobs:
       - name: tools
         run: |
           set -euo pipefail
-          brew install dtc llvm lld cmake mtools
-          brew list --versions dtc llvm lld cmake mtools
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang llvm lld uuid-dev nasm make gcc python3-venv
+          clang --version | head -1
+          ls /usr/lib/llvm-*/bin/llvm-rc /usr/lib/llvm-*/bin/llvm-lib 2>/dev/null || true
+          command -v lld-link || true
+          mkdir -p toolchain
+          for name in clang lld-link llvm-lib llvm-rc; do
+            target=$(command -v "$name" || true)
+            if [ -z "$target" ]; then
+              target=$(ls /usr/lib/llvm-*/bin/"$name" 2>/dev/null | sort | tail -1 || true)
+            fi
+            if [ -z "$target" ]; then echo "missing CLANGPDB tool: $name" >&2; exit 1; fi
+            ln -sf "$target" "toolchain/$name"
+            echo "$name -> $target"
+          done
+          echo "CLANG_BIN=$PWD/toolchain/" >> "$GITHUB_ENV"
           df -h .
-      - name: CLANG_BIN
-        run: |
-          set -euo pipefail
-          export PYTHONPATH="$PWD/UniXNU/scripts"
-          python3 - <<'PY' >> "$GITHUB_ENV"
-          from unixnu.util import clang_bin
-          print('CLANG_BIN=' + clang_bin('toolchain'))
-          PY
-          cat "$GITHUB_ENV" | tail -1
       - name: build firmware
         run: |
           set -euo pipefail
@@ -73,7 +75,7 @@ jobs:
             --record out/firmware \
             --revision "${GITHUB_SHA::12}" \
             --target DEBUG \
-            -j "$(sysctl -n hw.ncpu)"
+            -j "$(nproc)"
       - name: verify outputs
         run: |
           set -euo pipefail
@@ -87,7 +89,7 @@ jobs:
           fd = d / 'SILICIUM_UEFI.fd'
           print('fd bytes', fd.stat().st_size, 'sha256', hashlib.sha256(fd.read_bytes()).hexdigest())
           PY
-          (cd out/firmware && shasum -a 256 SILICIUM_UEFI.fd firmware.json build-guard.json memory-map.json fv-modules.json fv-modules.txt > SHA256SUMS)
+          (cd out/firmware && sha256sum SILICIUM_UEFI.fd firmware.json build-guard.json memory-map.json fv-modules.json fv-modules.txt > SHA256SUMS)
       - name: upload firmware
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
