@@ -101,6 +101,7 @@ def main():
             raise SystemExit(f'{dtb} is not the stock device tree board.toml pins ({board["bootimg"]["dtb_sha256"][:12]})')
         print(f'WARNING: using gate-checked fallback DTB {dtb} (not stock 006.dtb)', file=sys.stderr)
     stock = dtb.read_bytes()
+    fallback_rel = None if stock_dtb else str(dtb.relative_to(DEVICE))
 
     firmware = checked_firmware(args.firmware)
     if len(firmware) != fd_config['size']:
@@ -159,7 +160,7 @@ def main():
     args.out.write_bytes(built)
     report = {'image': str(args.out), 'image_sha256': sha256(built), 'image_bytes': len(built),
               'fd_sha256': sha256(firmware), 'dtb_sha256': sha256(device_tree), 'stock_dtb_sha256': sha256(stock),
-              'stock_dtb': stock_dtb, 'dtb_fallback': None if stock_dtb else str(dtb.relative_to(DEVICE)),
+              'stock_dtb': stock_dtb, 'dtb_fallback': fallback_rel,
               'shim_sha256': sha256(shim), 'kernel_sha256': sha256(parts['kernel']),
               'shim_bytes': len(shim), 'kernel_image_size': image_size, 'ramdisk_bytes': len(ramdisk),
               'abl_budget': board['bootimg']['abl_budget'], 'abl_margin': margin, 'avb_salt': salt, 'checks': checks,
