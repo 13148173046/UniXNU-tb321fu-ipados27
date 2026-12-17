@@ -38,17 +38,18 @@ jobs:
           git -C UniXNU checkout "$grow" -- scripts/seed-data-grow.py
           cp device/scripts/build-sheng-source-storage.py UniXNU/scripts/build-sheng-source-storage.py
           grep -q _emit_weak_defaults UniXNU/scripts/build-sheng-source-storage.py
-          # Turnip's darwin ABI headers live in the upstream Adreno740 submodule;
-          # make every prepared tree link it alongside the selected components.
+          # GPU runtime sources live in upstream submodules that are not kernel
+          # components of this device; expose them to the Turnip/Metal scripts.
           python3 - <<'PY'
           from pathlib import Path
           p = Path('UniXNU/scripts/unixnu/tree.py')
           s = p.read_text()
           needle = "    if not (tree / 'package').is_symlink():\n"
-          insert = ("    adreno = ctx.root / 'drivers/Adreno740'\n"
-                    "    if adreno.is_dir() and not (tree / 'drivers/Adreno740').exists():\n"
-                    "        _link(adreno, tree / 'drivers/Adreno740')\n")
-          if 'drivers/Adreno740' not in s:
+          insert = ("    for rel in ('drivers/Adreno740', 'drivers/AdrenoMetal', 'kits/AdrenoPM4'):\n"
+                    "        extra = ctx.root / rel\n"
+                    "        if extra.is_dir() and not (tree / rel).exists():\n"
+                    "            _link(extra, tree / rel)\n")
+          if 'drivers/AdrenoMetal' not in s:
               if needle not in s:
                   raise SystemExit('tree.py: package check anchor missing')
               p.write_text(s.replace(needle, insert + needle, 1))
