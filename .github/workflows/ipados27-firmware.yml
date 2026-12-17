@@ -70,9 +70,9 @@ jobs:
           set -euo pipefail
           mkdir -p out/firmware
           python3 device/scripts/build-tb321fu-firmware.py \
-            --unixnu UniXNU \
-            --uefi uefi-sheng \
-            --record out/firmware \
+            --unixnu "$PWD/UniXNU" \
+            --uefi "$PWD/uefi-sheng" \
+            --record "$PWD/out/firmware" \
             --revision "${GITHUB_SHA::12}" \
             --target DEBUG \
             -j "$(nproc)"
