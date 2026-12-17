@@ -1,0 +1,144 @@
+# Build the TB321FU iPadOS 27 fastboot/flashable boot.img from the latest
+# successful firmware + payload artifacts: gzip(BootShim + SILICIUM_UEFI.fd)
+# as kernel, the 64 MiB payload FAT as ramdisk, and the DTBO-patched DTB,
+# signed with the AOSP test AVB key (unlocked bootloader).
+name: ipados27-bootimg
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ipados27-bootimg-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  OS_PROFILE: ipados-27.0.1-24A446
+
+jobs:
+  bootimg:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: device
+          persist-credentials: false
+      - name: UniXNU
+        run: |
+          set -euo pipefail
+          commit=$(python3 -c 'import tomllib; print(tomllib.load(open("device/upstream.toml", "rb"))["unixnu"]["commit"])')
+          git clone --filter=blob:none https://github.com/UniXNU/UniXNU.git UniXNU
+          git -C UniXNU checkout "$commit"
+      - name: uefi-sheng + overlay
+        run: |
+          set -euo pipefail
+          commit=$(python3 -c 'import tomllib; print(tomllib.load(open("device/upstream.toml", "rb"))["uefi"]["commit"])')
+          git clone --filter=blob:none https://github.com/UniXNU/uefi-sheng.git uefi-sheng
+          git -C uefi-sheng checkout "$commit"
+          cp -R device/firmware/overlay/. uefi-sheng/
+          ls -l uefi-sheng/Resources/Configs/tb321fu.toml uefi-sheng/BootShim/BootShim.S
+      - name: tools
+        run: |
+          set -euo pipefail
+          brew install dtc llvm lld openssl@3
+          mkdir -p toolchain
+          {
+            echo "$PWD/toolchain"
+            echo "/opt/homebrew/opt/llvm/bin"
+            echo "/opt/homebrew/opt/lld/bin"
+            echo "/opt/homebrew/opt/openssl@3/bin"
+          } >> "$GITHUB_PATH"
+          export PATH="$PWD/toolchain:/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/lld/bin:/opt/homebrew/opt/openssl@3/bin:$PATH"
+          cp uefi-sheng/Resources/Scripts/mkbootimg.py toolchain/mkbootimg
+          chmod +x toolchain/mkbootimg
+          gh api repos/LineageOS/android_external_avb/contents/avbtool.py --jq .content | base64 -D > toolchain/avbtool
+          chmod +x toolchain/avbtool
+          gh api repos/LineageOS/android_external_avb/contents/test/data/testkey_rsa4096.pem --jq .content | base64 -D > testkey_rsa4096.pem
+          shasum -a 256 testkey_rsa4096.pem
+          command -v mkbootimg avbtool openssl fdtget fdtput clang
+          avbtool version
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: age
+        env:
+          AGE_VERSION: 1.4.0
+          AGE_SHA256: 4df1e454ac5385da12332df159e74c1c834cd59aac80dc084d0dcac3a9ce4876
+        run: |
+          set -euo pipefail
+          archive=age-v${AGE_VERSION}-darwin-arm64.tar.gz
+          curl -fsSL -o "$RUNNER_TEMP/$archive" "https://github.com/FiloSottile/age/releases/download/v$AGE_VERSION/$archive"
+          echo "$AGE_SHA256  $RUNNER_TEMP/$archive" | shasum -a 256 -c
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/age/age" --version
+      - name: fetch artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/firmware artifacts/payload out
+          fw_run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ipados27-firmware.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          py_run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ipados27-payload.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          echo "firmware run: $fw_run"
+          echo "payload run: $py_run"
+          gh run download "$fw_run" -R "$GITHUB_REPOSITORY" -n firmware -D artifacts/firmware
+          gh run download "$py_run" -R "$GITHUB_REPOSITORY" -n payload -D artifacts/payload
+          ls -lh artifacts/firmware artifacts/payload
+      - name: decrypt payload
+        env:
+          AGE_PRIVATE_KEY: ${{ secrets.AGE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p keys
+          printf '%s\n' "$AGE_PRIVATE_KEY" > keys/age-key.txt
+          age -d -i keys/age-key.txt -o out/payload.img artifacts/payload/payload.img.age
+          age -d -i keys/age-key.txt -o out/kernel.lzma artifacts/payload/kernel.lzma.age
+          shasum -a 256 out/payload.img out/kernel.lzma
+          rm -rf keys
+      - name: build boot.img
+        run: |
+          set -euo pipefail
+          export PATH="$PWD/toolchain:/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/lld/bin:/opt/homebrew/opt/openssl@3/bin:$PATH"
+          python3 device/scripts/build-tb321fu-bootimg.py \
+            --unixnu "$PWD/UniXNU" --uefi "$PWD/uefi-sheng" --firmware "$PWD/artifacts/firmware" \
+            --ramdisk "$PWD/out/payload.img" --avb-key "$PWD/testkey_rsa4096.pem" --out "$PWD/out/boot.img"
+          cat out/boot.json
+          cd out
+          age -R "$GITHUB_WORKSPACE/device/.github/age-recipients" -o boot.img.age boot.img
+          age -R "$GITHUB_WORKSPACE/device/.github/age-recipients" -o payload.img.age payload.img
+          shasum -a 256 boot.img boot.img.age payload.img payload.img.age boot.json > SHA256SUMS.plain
+          shasum -a 256 boot.img.age payload.img.age boot.json > SHA256SUMS
+          cat SHA256SUMS
+      - name: bootimg diagnostics
+        if: failure()
+        run: |
+          set +e
+          df -h .
+          ls -la out artifacts/payload artifacts/firmware 2>/dev/null
+          cat out/boot.json 2>/dev/null
+      - name: upload bootimg
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: bootimg
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            out/boot.img.age
+            out/payload.img.age
+            out/boot.json
+            out/SHA256SUMS
+            out/SHA256SUMS.plain
+      - name: upload bootimg logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: bootimg-logs
+          retention-days: 3
+          if-no-files-found: ignore
+          path: |
+            out/*.json
