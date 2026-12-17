@@ -1,10 +1,7 @@
 {
   "kernelcache_sha256": "38e6d9fa5f789b8228f4617ef4c6d2a3fd8ab564abdc9b62920f1db53fc1780a",
-  "description": "Remaining unresolved references of the 24A446 startup baseline plus the TB321FU bring-up shared unmapped target 0xfffffe000ad94128 (AppleM2ScalerCSCDriver, apfs, IOAVFamily, IOHDCPFamily, sandbox) and IOGPUFamily 0xfffffe000ad94e9c; the board resolves all IOHIDFamily and IOStorageFamily baseline stubs. This bounds regressions, not runtime qualification.",
-  "required_original_branches": [
-    "__ZN25IOMobileFramebufferLegacyC2EPK11OSMetaClass",
-    "__ZN11IOHIDDevice10handleOpenEP9IOServicejPv"
-  ],
+  "description": "TB321FU iPadOS 27 minimal bring-up baseline. The board resolves all IOHIDFamily and IOStorageFamily baseline stubs, keeps the sheng stubbed sites plus the shared unmapped target 0xfffffe000ad94128 and IOGPUFamily 0xfffffe000ad94e9c, and does not yet include the legacy display / original IOHID adapter branch relocations. This bounds regressions, not runtime qualification.",
+  "required_original_branches": [],
   "missing": {
     "com.apple.driver.AppleARMWatchdogTimer": {
       "0xfffffe00070446a8": 1
