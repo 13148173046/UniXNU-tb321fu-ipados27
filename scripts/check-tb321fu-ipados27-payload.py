@@ -52,8 +52,31 @@ def main():
         raise SystemExit('--unique-chip-id-file is not a 64-bit hex value')
 
     failures = []
+    boot_arg_issues = []
+    arg_map = {}
+    for token in board['payload']['kernel_args']:
+        if '=' in token:
+            key, value = token.split('=', 1)
+            arg_map[key] = value
+    for key, value in {
+        'vc-text': '1', 'uefi-watchdog': '1', 'usb-console': '1',
+        'disable-watchdogd': '1', 'sched_preemption_disable_debug_mode': '0',
+        'interrupt-masked-debug-mode': '0', 'native-source-storage': '1',
+        'native-ufs-root': '1', 'smp': '1',
+    }.items():
+        if arg_map.get(key) != value:
+            boot_arg_issues.append(f'{key}={value} missing from board.toml [payload].kernel_args')
+    try:
+        autoreset = int(arg_map.get('autoreset', ''), 10)
+        if not 1 <= autoreset <= 2400:
+            raise ValueError
+    except ValueError:
+        boot_arg_issues.append('autoreset is not a decimal 1..2400 in board.toml [payload].kernel_args')
+    failures.extend(boot_arg_issues)
+
     report = {'payload': str(args.payload), 'payload_sha256': sha256(args.payload),
-              'payload_bytes': args.payload.stat().st_size, 'result': '', 'failures': failures}
+              'payload_bytes': args.payload.stat().st_size, 'result': '', 'failures': failures,
+              'boot_args_ok': not boot_arg_issues}
 
     with tempfile.TemporaryDirectory(prefix='tb321fu-payload-', dir=args.payload.parent) as scratch:
         unixnu, config = payload_efi(args.payload, scratch)
