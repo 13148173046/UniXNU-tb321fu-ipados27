@@ -1,4 +1,4 @@
-# TB321FU iPadOS 27.0.1 (24A446) 移植说明（v0.1）
+# TB321FU iPadOS 27.0.1 (24A446) 移植说明（v0.4）
 
 本仓库 = `seilent/UniXNU-tb321fu`（macOS 27.3 已验证基线）的 iPadOS 27 派生版。
 目标 OS profile：`ipados-27.0.1-24A446`（arm64e / Darwin 25.5.0 / xnu-12377.121.6 / iPad17,3 = J820AP）。
@@ -16,25 +16,27 @@
 
 未改：`dts/`、`firmware/`、`patches/`、`package/`、`feeds.toml`、`upstream.toml`、`unixnu.lock`。
 
-## 2. 为什么 device 补丁没有一起带过来（冲突矩阵）
+## 2. 设备补丁回接状态（v0.4，2026-12-18）
 
-iPadOS profile 的 OS 层补丁（`zzz-boot-progress` / `darwin26-syscalls` / `darwin26-kpi` / `darwin26-shared-region`）改写的文件与本仓库原 macOS 补丁有重叠：
+v0.3 只带了 `sheng-kernel-stack-shift.patch`，漏掉 watchdog、47 位用户地址空间、source storage 启动和 launchd watchdog 策略，真机在 ExitBootServices 后约 30 秒会被 hypervisor watchdog 咬回 fastboot。v0.4 在 iPadOS OS 补丁系列之后按顺序重新接入了全部可应用的关键补丁（`patches/xnu-12377/ipados-series`）：
 
-| 设备补丁（macOS 基线） | 触及文件 | 与 iPadOS 系列的关系 |
+| 设备补丁 | 状态 | 作用 |
 | --- | --- | --- |
-| `sheng-kernel-stack-shift.patch` | `osfmk/kern/stack.c` | 无重叠，可回接 |
-| `sheng-user-va-47bit.patch` | `arm_init.c`、`sleh.c` 等 | **冲突** `zzz-boot-progress`；arm64e arch 系列已有 `native-4k-user-abi`，先看是否已提供 47-bit |
-| `tb321fu-owner-root-open-gate.patch` | `vfs_syscalls.c` | **冲突** `darwin26-syscalls` |
-| `tb321fu-exit-trace-gate.patch` | `kern_exit.c` | **冲突** `zzz-boot-progress` |
-| `tb321fu-uefi-watchdog.patch` | 新文件 + `files.arm64` | 无重叠，候选回接 |
-| `tb321fu-prelink-text-hint.patch` | `arm_vm_init.c` | 无重叠，候选回接 |
-| `tb321fu-usb-console.patch` | `serial_console.c`、`debug.c`、`files.arm64` | **冲突** `zzz-boot-progress`（改 `serial_console.c`） |
-| `tb321fu-cpu-start-ttep.patch` | `cpu.c` | 无重叠，候选回接 |
-| `tb321fu-source-storage-start.patch` | `bsd_init.c` | **冲突** `zzz-boot-progress`（改 `bsd_init.c`） |
-| `tb321fu-boot-watchdog-policy.patch` | `kern_exec.c` | **冲突** `zzz-boot-progress` |
-| `tb321fu-user-va-width.patch` | `sysctl.c`、`arm_vm_init.c` | 无重叠，候选回接 |
+| `sheng-kernel-stack-shift.patch` | 已带 | 对齐 prelink fixture 的栈偏移符号 |
+| `tb321fu-cpu-start-ttep.patch` | 已回接 | 启动 secondary CPU 前清理 `cpu_ttep`（配合 `smp=1`） |
+| `tb321fu-uefi-watchdog.patch` | 已回接 | 接管 Lenovo 30 秒 hypervisor watchdog（`uefi-watchdog=1 autoreset=2400`） |
+| `tb321fu-prelink-text-hint.patch` | 已回接 | 避免 `__TEXT` 与 `__PRELINK_TEXT` 重叠时的 contiguous hint 误映射 |
+| `tb321fu-usb-console.patch` | 已回接 | USB CDC 内核控制台（`usb-console=1`），抓启动日志 |
+| `tb321fu-source-storage-start.patch` | 已回接 | `vfsinit` 后调用 `native_source_storage_start` |
+| `tb321fu-boot-watchdog-policy.patch` | 已回接 | 无 BootProgress 时在 Data 挂载后写入 launchd job policy |
+| `sheng-user-va-47bit.patch` | 已回接 | 47 位用户地址空间、`T0SZ_USER=17`、`pmap_apply_user_tcr` |
+| `tb321fu-user-va-width.patch` | 已回接 | `virtual_address_size=47` / `gT0Sz=T0SZ_USER` |
+| `tb321fu-owner-root-open-gate.patch` | 不回接 | 用于屏蔽 `macos-owner-root-authenticated-open` 在 macOS profile 的调用；iPadOS profile 不包含该调用 |
+| `tb321fu-exit-trace-gate.patch` | 不回接 | 用于屏蔽 `macos-droidvm-k27-parity` 在 `exit()` 的 `native_exit_trace` 调用；iPadOS profile 不包含该调用 |
 
-回接顺序建议（一次只回一个，每回一个都重跑 prelink）：`cpu-start-ttep` → `uefi-watchdog` → `prelink-text-hint` → `user-va-width` → 需要时再手工 rebase 其余。
+`board.toml` 的 `[payload].kernel_args` 也同步补齐真机阶段 6a–6c 所需参数：`vc-text=1`、`uefi-watchdog=1`、`autoreset=2400`、`usb-console=1`、`sched_preemption_disable_debug_mode=0`、`interrupt-masked-debug-mode=0`（保留 `disable-watchdogd=1`、`native-source-storage=1`、`native-ufs-root=1`、`data-persist=2`、`smp=1`）。`scripts/check-tb321fu-ipados27-kernel.py` 会检查上述关键字符串标记，`scripts/check-tb321fu-ipados27-payload.py` 会检查这些启动参数，缺一项即构建失败。
+
+注：本地在 xnu-12377.121.6 稀疏源树上按 arch → SoC → iPadOS OS → `ipados-series` 顺序逐个人工验证，全部补丁 `git apply` 干净通过，无冲突、无 `.rej`。真机仍未有人上机验证。
 
 ## 3. 运行顺序（Actions，不需要 Mac）
 
