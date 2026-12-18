@@ -6,7 +6,6 @@
 #   - uefi-watchdog: takes over the Lenovo 30 s hypervisor watchdog.
 #   - prelink-text-hint: maps __TEXT without the contiguous hint when it
 #     overlaps __PRELINK_TEXT.
-#   - usb-console: kernel console over the USB cable (usb-console=1).
 #   - source-storage-start: calls native_source_storage_start after vfsinit.
 #   - boot-watchdog-policy: writes the launchd job policy after the Data mount
 #     when BootProgress is not compiled in (disable-watchdogd=1, lite, ...).
@@ -14,11 +13,15 @@
 # The macOS-only owner-root-open-gate and exit-trace-gate patches gate calls
 # introduced by the macOS profile (macos-owner-root-authenticated-open and
 # macos-droidvm-k27-parity), which the iPadOS profile does not carry.
+# tb321fu-usb-console.patch is intentionally left out: its 512 KiB usb_ring
+# grows native __DATA past the slot XnuPrelink reserves in the iPadOS
+# kernelcache ("Native __DATA overlaps a retained segment"). Use vc-text=1
+# on the framebuffer console instead; keep the patch out until the ring is
+# allocated at runtime.
 sheng-kernel-stack-shift.patch
 tb321fu-cpu-start-ttep.patch
 tb321fu-uefi-watchdog.patch
 tb321fu-prelink-text-hint.patch
-tb321fu-usb-console.patch
 tb321fu-source-storage-start.patch
 tb321fu-boot-watchdog-policy.patch
 sheng-user-va-47bit.patch
