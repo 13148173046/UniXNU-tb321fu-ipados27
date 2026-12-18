@@ -95,8 +95,8 @@ jobs:
           umask 077
           mkdir -p keys
           printf '%s\n' "$AGE_PRIVATE_KEY" > keys/age-key.txt
-          age -d -i keys/age-key.txt -o out/payload.img artifacts/payload/payload.img.age
-          age -d -i keys/age-key.txt -o out/kernel.lzma artifacts/payload/kernel.lzma.age
+          age -d -i keys/age-key.txt -o out/payload.img artifacts/payload/payload/payload.img.age
+          age -d -i keys/age-key.txt -o out/kernel.lzma artifacts/payload/payload/kernel.lzma.age
           shasum -a 256 out/payload.img out/kernel.lzma
           rm -rf keys
       - name: build boot.img
