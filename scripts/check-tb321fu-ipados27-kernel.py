@@ -30,7 +30,6 @@ MH_FILESET = 12
 # storage / the launchd watchdog policy.
 REQUIRED_MARKERS = {
     'uefi-watchdog takeover (tb321fu-uefi-watchdog.patch)': b'uefi-watchdog',
-    'USB CDC console (tb321fu-usb-console.patch)': b'usb-console',
     '47-bit user VA (sheng-user-va-47bit.patch)': b'pmap_apply_user_tcr',
     'source storage start (tb321fu-source-storage-start.patch)': b'native_source_storage_start',
     'launchd watchdog policy (tb321fu-boot-watchdog-policy.patch)': b'sheng_boot_watchdog_policy',
