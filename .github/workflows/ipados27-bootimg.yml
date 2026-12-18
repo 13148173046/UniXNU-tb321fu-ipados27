@@ -107,6 +107,17 @@ jobs:
             --unixnu "$PWD/UniXNU" --uefi "$PWD/uefi-sheng" --firmware "$PWD/artifacts/firmware" \
             --ramdisk "$PWD/out/payload.img" --avb-key "$PWD/testkey_rsa4096.pem" --out "$PWD/out/boot.img"
           cat out/boot.json
+      - name: verify boot.img independently
+        run: |
+          set -euo pipefail
+          export PATH="$PWD/toolchain:/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/lld/bin:/opt/homebrew/opt/openssl@3/bin:$PATH"
+          python3 device/scripts/verify-tb321fu-bootimg.py \
+            out/boot.img --firmware artifacts/firmware --ramdisk out/payload.img \
+            --avb-key testkey_rsa4096.pem --out out/bootimg-verify.json
+          cat out/bootimg-verify.json
+      - name: encrypt boot.img outputs
+        run: |
+          set -euo pipefail
           cd out
           age -R "$GITHUB_WORKSPACE/device/.github/age-recipients" -o boot.img.age boot.img
           age -R "$GITHUB_WORKSPACE/device/.github/age-recipients" -o payload.img.age payload.img
@@ -131,6 +142,7 @@ jobs:
             out/boot.img.age
             out/payload.img.age
             out/boot.json
+            out/bootimg-verify.json
             out/SHA256SUMS
             out/SHA256SUMS.plain
       - name: upload bootimg logs
