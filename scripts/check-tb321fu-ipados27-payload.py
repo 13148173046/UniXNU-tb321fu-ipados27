@@ -59,7 +59,7 @@ def main():
             key, value = token.split('=', 1)
             arg_map[key] = value
     for key, value in {
-        'vc-text': '1', 'uefi-watchdog': '1', 'usb-console': '1',
+        'vc-text': '1', 'uefi-watchdog': '1',
         'disable-watchdogd': '1', 'sched_preemption_disable_debug_mode': '0',
         'interrupt-masked-debug-mode': '0', 'native-source-storage': '1',
         'native-ufs-root': '1', 'smp': '1',
