@@ -1,6 +1,25 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Device patches that also apply to the iPadOS 27 profile. The macOS device
-# series (series) carries desktop-only work; the prelink fixture only needs the
-# guarded stack alignment shift so AMFI's PAGE_SHIFT_CONST slot can bind to
-# unixnu_kernel_stack_shift.
+# Device patches that apply to the iPadOS 27 profile after the arch, SoC and
+# OS (darwin26) series. Rebased and tested in order against xnu-12377.121.6:
+#   - stack alignment shift: prelink fixture binds unixnu_kernel_stack_shift.
+#   - cpu-start-ttep: clears cpu_ttep before starting secondary cores (smp=1).
+#   - uefi-watchdog: takes over the Lenovo 30 s hypervisor watchdog.
+#   - prelink-text-hint: maps __TEXT without the contiguous hint when it
+#     overlaps __PRELINK_TEXT.
+#   - usb-console: kernel console over the USB cable (usb-console=1).
+#   - source-storage-start: calls native_source_storage_start after vfsinit.
+#   - boot-watchdog-policy: writes the launchd job policy after the Data mount
+#     when BootProgress is not compiled in (disable-watchdogd=1, lite, ...).
+#   - user-va-47bit + user-va-width: 47-bit user address space (T0SZ_USER=17).
+# The macOS-only owner-root-open-gate and exit-trace-gate patches gate calls
+# introduced by the macOS profile (macos-owner-root-authenticated-open and
+# macos-droidvm-k27-parity), which the iPadOS profile does not carry.
 sheng-kernel-stack-shift.patch
+tb321fu-cpu-start-ttep.patch
+tb321fu-uefi-watchdog.patch
+tb321fu-prelink-text-hint.patch
+tb321fu-usb-console.patch
+tb321fu-source-storage-start.patch
+tb321fu-boot-watchdog-policy.patch
+sheng-user-va-47bit.patch
+tb321fu-user-va-width.patch
