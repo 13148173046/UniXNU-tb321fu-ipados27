@@ -83,10 +83,10 @@ def main():
                 continue
             blob = adt_path.read_bytes()
             root = adt_node(blob)[0]
-            chosen = adt_child(root, 'chosen')[0]
+            chosen = adt_child(root, 'chosen')
             memory = adt_child(chosen, 'memory-map')[0]
             defaults = adt_child(root, 'defaults')[0]
-            chip = chosen.get('unique-chip-id')
+            chip = chosen[0].get('unique-chip-id')
             chip_value = struct.unpack('<Q', chip)[0] if chip is not None and len(chip) == 8 else None
             records = sorted({'RAMDisk', 'PackedRAMDisk'} & set(memory))
             if chip_value != seed:
