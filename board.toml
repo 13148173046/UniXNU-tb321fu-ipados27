@@ -165,7 +165,6 @@ kernel_args = [
   "-no_slto_panic",
   "uefi-watchdog=1",
   "autoreset=2400",
-  "usb-console=1",
   "sched_preemption_disable_debug_mode=0",
   "interrupt-masked-debug-mode=0",
   "use_contiguous_hint=0",
