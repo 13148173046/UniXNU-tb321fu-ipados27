@@ -26,7 +26,7 @@ v0.3 只带了 `sheng-kernel-stack-shift.patch`，漏掉 watchdog、47 位用户
 | `tb321fu-cpu-start-ttep.patch` | 已回接 | 启动 secondary CPU 前清理 `cpu_ttep`（配合 `smp=1`） |
 | `tb321fu-uefi-watchdog.patch` | 已回接 | 接管 Lenovo 30 秒 hypervisor watchdog（`uefi-watchdog=1 autoreset=2400`） |
 | `tb321fu-prelink-text-hint.patch` | 已回接 | 避免 `__TEXT` 与 `__PRELINK_TEXT` 重叠时的 contiguous hint 误映射 |
-| `tb321fu-usb-console.patch` | 已回接 | USB CDC 内核控制台（`usb-console=1`），抓启动日志 |
+| `tb321fu-usb-console.patch` | 暂不回接 | 其 512 KiB `usb_ring` 会使 native `__DATA` 超出 iPadOS kernelcache 的 prelink 槽位（`Native __DATA overlaps a retained segment`）；当前用 `vc-text=1` 在屏幕帧缓冲看日志，待改成运行时分配 ring 后再启用 |
 | `tb321fu-source-storage-start.patch` | 已回接 | `vfsinit` 后调用 `native_source_storage_start` |
 | `tb321fu-boot-watchdog-policy.patch` | 已回接 | 无 BootProgress 时在 Data 挂载后写入 launchd job policy |
 | `sheng-user-va-47bit.patch` | 已回接 | 47 位用户地址空间、`T0SZ_USER=17`、`pmap_apply_user_tcr` |
@@ -34,7 +34,7 @@ v0.3 只带了 `sheng-kernel-stack-shift.patch`，漏掉 watchdog、47 位用户
 | `tb321fu-owner-root-open-gate.patch` | 不回接 | 用于屏蔽 `macos-owner-root-authenticated-open` 在 macOS profile 的调用；iPadOS profile 不包含该调用 |
 | `tb321fu-exit-trace-gate.patch` | 不回接 | 用于屏蔽 `macos-droidvm-k27-parity` 在 `exit()` 的 `native_exit_trace` 调用；iPadOS profile 不包含该调用 |
 
-`board.toml` 的 `[payload].kernel_args` 也同步补齐真机阶段 6a–6c 所需参数：`vc-text=1`、`uefi-watchdog=1`、`autoreset=2400`、`usb-console=1`、`sched_preemption_disable_debug_mode=0`、`interrupt-masked-debug-mode=0`（保留 `disable-watchdogd=1`、`native-source-storage=1`、`native-ufs-root=1`、`data-persist=2`、`smp=1`）。`scripts/check-tb321fu-ipados27-kernel.py` 会检查上述关键字符串标记，`scripts/check-tb321fu-ipados27-payload.py` 会检查这些启动参数，缺一项即构建失败。
+`board.toml` 的 `[payload].kernel_args` 也同步补齐真机阶段 6a–6c 所需参数：`vc-text=1`、`uefi-watchdog=1`、`autoreset=2400`、`sched_preemption_disable_debug_mode=0`、`interrupt-masked-debug-mode=0`（保留 `disable-watchdogd=1`、`native-source-storage=1`、`native-ufs-root=1`、`data-persist=2`、`smp=1`）。`scripts/check-tb321fu-ipados27-kernel.py` 会检查上述关键字符串标记，`scripts/check-tb321fu-ipados27-payload.py` 会检查这些启动参数，缺一项即构建失败。
 
 注：本地在 xnu-12377.121.6 稀疏源树上按 arch → SoC → iPadOS OS → `ipados-series` 顺序逐个人工验证，全部补丁 `git apply` 干净通过，无冲突、无 `.rej`。真机仍未有人上机验证。
 
