@@ -88,18 +88,17 @@ def main():
     avb = board['bootimg']['avb']
     partition = board['package']['boot_partition_bytes']
     dtb = args.dtb or DEVICE / board['bootimg']['dtb']
-    stock_dtb = True
-    if sha256(dtb.read_bytes()) != board['bootimg']['dtb_sha256']:
+    pinned_sha = board['bootimg']['dtb_sha256']
+    stock_dtb = dtb.is_file() and sha256(dtb.read_bytes()) == pinned_sha
+    if not stock_dtb:
         fallback = board['bootimg'].get('dtb_fallback')
-        if fallback:
-            fallback_path = DEVICE / fallback
-            if args.dtb is None and fallback_path.is_file() and \
-                    sha256(fallback_path.read_bytes()) == board['bootimg'].get('dtb_fallback_sha256'):
-                dtb = fallback_path
-                stock_dtb = False
-        if stock_dtb:
-            raise SystemExit(f'{dtb} is not the stock device tree board.toml pins ({board["bootimg"]["dtb_sha256"][:12]})')
-        print(f'WARNING: using gate-checked fallback DTB {dtb} (not stock 006.dtb)', file=sys.stderr)
+        fallback_path = DEVICE / fallback if fallback else None
+        if args.dtb is None and fallback_path is not None and fallback_path.is_file() and \
+                sha256(fallback_path.read_bytes()) == board['bootimg'].get('dtb_fallback_sha256'):
+            dtb = fallback_path
+            print(f'WARNING: using gate-checked fallback DTB {dtb} (not stock 006.dtb)', file=sys.stderr)
+        else:
+            raise SystemExit(f'{dtb} is not the stock device tree board.toml pins ({pinned_sha[:12]})')
     stock = dtb.read_bytes()
     fallback_rel = None if stock_dtb else str(dtb.relative_to(DEVICE))
 
