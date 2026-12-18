@@ -23,6 +23,20 @@ MAGIC = 0xFEEDFACF
 CPU_ARM64 = 0x0100000C
 SUBTYPE_ARM64E = 2
 MH_FILESET = 12
+# Boot-critical patches in patches/xnu-12377/ipados-series. Their string markers
+# stay in the linked arm64e kernel collection even when the functions are static:
+# without them the kernel either misses the Lenovo 30 s hypervisor watchdog
+# takeover, maps user space with the 38-bit TTBR0 range, or never starts source
+# storage / the launchd watchdog policy.
+REQUIRED_MARKERS = {
+    'uefi-watchdog takeover (tb321fu-uefi-watchdog.patch)': b'uefi-watchdog',
+    'USB CDC console (tb321fu-usb-console.patch)': b'usb-console',
+    '47-bit user VA (sheng-user-va-47bit.patch)': b'pmap_apply_user_tcr',
+    'source storage start (tb321fu-source-storage-start.patch)': b'native_source_storage_start',
+    'launchd watchdog policy (tb321fu-boot-watchdog-policy.patch)': b'sheng_boot_watchdog_policy',
+    'root policy anchor (VerifiedRoot)': b'verified_root_key',
+    'kernel stack shift (sheng-kernel-stack-shift.patch)': b'unixnu_kernel_stack_shift',
+}
 
 
 def main():
@@ -45,6 +59,13 @@ def main():
     if filetype != MH_FILESET:
         failures.append(f'filetype {filetype} is not a kernel collection (12)')
 
+    markers = {}
+    for label, marker in REQUIRED_MARKERS.items():
+        present = marker in blob
+        markers[label] = present
+        if not present:
+            failures.append(f'boot-critical marker missing from kernel: {marker.decode()!r} ({label})')
+
     report = {
         'kernel': str(args.kernel),
         'bytes': len(blob),
@@ -52,6 +73,7 @@ def main():
         'sha256': hashlib.sha256(blob).hexdigest(),
         'magic': hex(magic), 'cputype': hex(cpu), 'subtype': hex(subtype), 'filetype': filetype,
         'policies': {},
+        'boot_critical_markers': markers,
         'failures': failures,
     }
     if args.policies and args.policies.is_dir():
