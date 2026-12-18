@@ -219,7 +219,7 @@ thin-bezel = 1
 vmm-present = 1
 sleep-disabled = 1
 # CONFIG_VNODES=1024 (xsmall): keep the desktop's ~1950 live vnodes from tripping vnode jetsam.
-kern.maxvnodes = 78848
+"kern.maxvnodes" = 78848
 
 [adt.chosen.u32]
 # SM8650 has no Apple CTRR hardware.
